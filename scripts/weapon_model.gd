@@ -36,6 +36,16 @@ static func build(kind: String, outline: float) -> WeaponModel:
 	return weapon
 
 
+## Eine Comic-Granate, in der Hand und im Flug dieselbe.
+static func grenade(radius: float) -> Node3D:
+	var model := Node3D.new()
+	Toon.sphere(model, radius, Vector3.ZERO, Color("5f7d34"), radius * 0.1)
+	Toon.box(model, Vector3(2.08, 0.4, 0.5) * radius, Vector3.ZERO, Color("f2c230"), 0.0)
+	Toon.box(model, Vector3(0.6, 0.6, 0.6) * radius, Vector3(0, radius * 1.1, 0), Color("2d3138"), radius * 0.08)
+	Toon.box(model, Vector3(0.25, 0.9, 0.35) * radius, Vector3(0, radius * 0.95, radius * 0.6), Color("cfd6dc"), 0.0)
+	return model
+
+
 func _box(size: Vector3, pos: Vector3, color: Color, tilt := 0.0, parent: Node3D = self) -> void:
 	Toon.box(parent, size, pos, color, _line).rotation.x = tilt
 

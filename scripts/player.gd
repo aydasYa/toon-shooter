@@ -188,7 +188,8 @@ func _check_vehicle() -> void:
 func _update_ui() -> void:
 	# Von aussen zoomt Zielen nur heran. Durchs Visier schaut man nur in der Ich-Perspektive.
 	var scoped := _first_person and aiming and not weapons.knife_out \
-			and weapons.gun_kind() == "sniper" and weapons.reload_progress() < 0.0
+			and weapons.gun_kind() == "sniper" and weapons.reload_progress() < 0.0 \
+			and weapons.throw_progress() < 0.0
 	if scoped != _scoped:
 		_scoped = scoped
 		_apply_camera_mode()
@@ -204,7 +205,7 @@ func _update_ui() -> void:
 	elif _heli_nearby():
 		ui.show_hint("E: Fly helicopter")
 	else:
-		ui.show_hint("Shift: sprint   Space: jump   Right mouse: aim   R: reload   Q: gun / knife   V: view")
+		ui.show_hint("Shift: sprint   Space: jump   Right mouse: aim   R: reload   Q: gun / knife   G: grenades   V: view")
 
 
 # --- Laufen und schiessen ---
@@ -332,16 +333,19 @@ func _animate(delta: float) -> void:
 	figure.knife_out = weapons.knife_out
 	figure.reload = weapons.reload_progress()
 	figure.throwing = weapons.throw_progress()
+	figure.grenade_out = weapons.is_throwing_grenade()
 	figure.animate(delta)
 
 	if is_mine():
 		# Ein Zielfernrohr dicht vor dem Auge wuerde alles verdecken, dafuer gibt es _scoped.
-		var near_eye := aiming and weapons.gun_kind() != "sniper" and weapons.reload_progress() < 0.0
+		var near_eye := aiming and weapons.gun_kind() != "sniper" and weapons.reload_progress() < 0.0 \
+				and weapons.throw_progress() < 0.0
 		_aim_blend = move_toward(_aim_blend, 1.0 if near_eye else 0.0, delta * 7.0)
 		var gun_high := sprinting and weapons.reload_progress() < 0.0
 		_sprint_blend = move_toward(_sprint_blend, 1.0 if gun_high else 0.0, delta * 6.0)
 		arms.animate(delta, flat.length(), _aim_blend, weapons.kick,
-				weapons.knife_out, weapons.reload_progress(), weapons.throw_progress(), _sprint_blend)
+				weapons.knife_out, weapons.reload_progress(), weapons.throw_progress(), _sprint_blend,
+				weapons.is_throwing_grenade())
 
 	if _grounded and not is_dummy:
 		_step_way += flat.length() * delta

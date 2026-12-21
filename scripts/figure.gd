@@ -41,9 +41,11 @@ var pitch := 0.0
 var knife_out := false
 var reload := -1.0                   # 0 bis 1 waehrend des Nachladens, sonst -1
 var throwing := -1.0                 # 0 bis 1 waehrend des Wurfs, sonst -1
+var grenade_out := false             # Wirft gerade Granaten statt des Messers.
 
 var gun: WeaponModel
 var knife: WeaponModel
+var grenade: Node3D
 var sleeve_material: Material
 var glove_material: Material
 
@@ -86,6 +88,8 @@ func setup(class_id: int, team: int) -> void:
 		weapon.scale = Vector3.ONE * _spec.scale
 		_space.add_child(weapon)
 	knife.scale = Vector3.ONE * 1.4
+	grenade = WeaponModel.grenade(0.11)
+	_space.add_child(grenade)
 	animate(0.0)
 
 
@@ -209,9 +213,10 @@ func animate(delta: float) -> void:
 
 	var height := _animate_legs(delta, speed)
 	_animate_torso(height)
-	gun.visible = not knife_out
-	knife.visible = knife_out and (throwing < 0.0 or throwing < 0.4 or throwing > 0.9)
-	if knife_out:
+	gun.visible = not knife_out and not grenade_out
+	knife.visible = knife_out and not grenade_out and (throwing < 0.4 or throwing > 0.9)
+	grenade.visible = grenade_out and throwing < 0.4
+	if knife_out or grenade_out:
 		_pose_knife()
 	else:
 		_pose_gun()
@@ -344,3 +349,4 @@ func _pose_knife() -> void:
 	_set_hand(1, left.lerp(Vector3(x * 0.5, y - 0.02, 0.45), _aim))
 	var look := Basis(Vector3.RIGHT, -pitch) * Basis(Vector3.UP, PI)
 	knife.transform = Transform3D(look.scaled(Vector3.ONE * 1.4), hand + Vector3(0, 0.03, 0.08))
+	grenade.position = hand + Vector3(0, 0.08, 0.05)

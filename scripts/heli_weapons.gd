@@ -38,6 +38,11 @@ func _physics_process(delta: float) -> void:
 		_reload_rockets(delta)
 
 
+## Streuung der gewaehlten Waffe in Grad.
+func spread() -> float:
+	return 0.0 if rockets_selected else Weapons.DATA["minigun"].spread
+
+
 # --- Eigener Pilot ---
 
 func handle_event(event: InputEvent) -> void:
@@ -118,10 +123,11 @@ func request_gun(target: Vector3) -> void:
 	_server_last_gun = Time.get_ticks_msec()
 	_server_heat += HEAT_PER_SHOT
 	var from := heli.muzzle_position()
-	# Kugeln fallen unterwegs. Darum ein wenig hoeher zielen, damit sie genau im Ring ankommen.
+	# Kugeln fallen unterwegs. Darum ein wenig hoeher zielen, damit sie im Ring ankommen.
 	var seconds: float = from.distance_to(target) / Weapons.DATA["minigun"].speed
 	target.y += 0.5 * Weapons.DATA["minigun"].gravity * seconds * seconds
-	heli.rules.launch("minigun", heli.pilot, from, from.direction_to(target))
+	var direction := Weapons.scatter(from.direction_to(target), Weapons.DATA["minigun"].spread)
+	heli.rules.launch("minigun", heli.pilot, from, direction)
 
 
 @rpc("any_peer", "call_local", "reliable")

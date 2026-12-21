@@ -69,6 +69,9 @@ func show_heli(heli: Helicopter) -> void:
 	var far := camera.global_position + heli.gun_direction() * 100.0
 	if not camera.is_position_behind(far):
 		_crosshair.ring_offset = camera.unproject_position(far) - _crosshair.size / 2.0
+	# So gross wie die Streuung, damit alle Schuesse im Ring landen (auch beim Zoomen).
+	var pixels := _crosshair.size.y / 2.0 / tan(deg_to_rad(camera.fov / 2.0))
+	_crosshair.ring_radius = tan(deg_to_rad(heli.weapons.spread())) * pixels
 	if _debug.visible:
 		_debug.text = heli.flight.debug_text(heli.velocity, heli.rotation.y)
 	var weapons := heli.weapons
@@ -97,7 +100,8 @@ func show_weapon(weapons: PlayerWeapons) -> void:
 		text = "UNLIMITED"
 	elif weapons.reload_progress() >= 0.0:
 		text = "RELOADING %d %%" % roundi(weapons.reload_progress() * 100.0)
-	_weapon_text.text = "%s\n%s" % [weapons.current_data().name, text]
+	_weapon_text.text = "GRENADES %d / %d\n%s\n%s" % [
+		weapons.grenades, PlayerWeapons.MAX_GRENADES, weapons.current_data().name, text]
 
 
 func show_stamina(amount: float, exhausted: bool) -> void:

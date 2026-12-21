@@ -9,6 +9,7 @@ const EYE_DISTANCE := 0.24                  # Abstand vom Auge zum Visier
 
 var gun: WeaponModel
 var knife: WeaponModel
+var grenade: Node3D
 
 var _arms: Array[Limb] = []
 var _hands: Array[MeshInstance3D] = []
@@ -20,6 +21,8 @@ func setup(weapon: String, sleeve: Material, glove: Material) -> void:
 	knife = WeaponModel.build("knife", 0.003)
 	add_child(gun)
 	add_child(knife)
+	grenade = WeaponModel.grenade(0.06)
+	add_child(grenade)
 	for side in 2:
 		var arm := Limb.create(Vector2(0.3, 0.32), [0.06, 0.05, 0.042], sleeve, sleeve)
 		add_child(arm)
@@ -40,13 +43,15 @@ func muzzle_position() -> Vector3:
 
 ## aim, recoil, sprint: 0 bis 1. reload, throwing: 0 bis 1 oder -1.
 func animate(delta: float, speed: float, aim: float, recoil: float,
-		knife_out: bool, reload: float, throwing: float, sprint := 0.0) -> void:
+		knife_out: bool, reload: float, throwing: float, sprint := 0.0,
+		grenade_out := false) -> void:
 	_time += delta * (2.0 + speed * 1.6)
 	var sway := Vector3(sin(_time) * 0.012, -absf(cos(_time)) * 0.012, 0) \
 			* clampf(speed / 5.0, 0.12, 1.4) * (1.0 - aim * 0.9)
-	gun.visible = not knife_out
-	knife.visible = knife_out and (throwing < 0.4 or throwing > 0.9)
-	if knife_out:
+	gun.visible = not knife_out and not grenade_out
+	knife.visible = knife_out and not grenade_out and (throwing < 0.4 or throwing > 0.9)
+	grenade.visible = grenade_out and throwing < 0.4
+	if knife_out or grenade_out:
 		_pose_knife(sway, throwing)
 		return
 
@@ -87,6 +92,7 @@ func _pose_knife(sway: Vector3, throwing: float) -> void:
 			place = front.lerp(place, smoothstep(0.5, 1.0, throwing))
 	knife.position = place
 	knife.rotation = Vector3(tilt, 0.15, 0)
+	grenade.position = place + Vector3(0, 0.05, -0.02)
 	_set_arm(0, knife.transform * knife.grip)
 	_set_arm(1, Vector3(-0.28, -0.34, -0.38) + sway)
 

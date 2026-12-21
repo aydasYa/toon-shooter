@@ -5,7 +5,7 @@ $project = Split-Path $PSScriptRoot
 New-Item -ItemType Directory -Force $Out | Out-Null
 & $godot --headless --path $project --import | Out-Null
 $shots = $Out.Replace('\', '/')
-$runs = foreach ($name in 'ground-host', 'heli-host', 'weapons-host', 'human-host', 'sniper-host', 'flight-host', 'ground-client', 'heli-client', 'weapons-client') {
+$runs = foreach ($name in 'ground-host', 'heli-host', 'weapons-host', 'human-host', 'sniper-host', 'flight-host', 'grenades-host', 'ground-client', 'heli-client', 'weapons-client') {
 	$part, $role = $name -split '-'
 	Start-Process $godot -PassThru -NoNewWindow `
 		-RedirectStandardOutput "$Out\$name.log" -RedirectStandardError "$Out\$name.err" `

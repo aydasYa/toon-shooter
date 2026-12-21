@@ -17,6 +17,7 @@ const LOCK_PIXELS := 9.0          # Naeher als das gilt als "liegt uebereinander
 var show_dot := true
 var heli_mode := false
 var ring_offset := Vector2.ZERO   # Abstand des Rings von der Bildmitte
+var ring_radius := 0.0            # Streuung der Waffe in Bildpunkten
 var locked := false
 
 var _pulses: Array[float] = []    # Alter der Ringe, jeder Schuss startet einen neuen.
@@ -66,9 +67,10 @@ func _draw_heli(center: Vector2) -> void:
 	_dot(center, 2.6, color)
 	# Waffe: grosser Ring mit eigenem Kreuz, bleibt immer im Bild.
 	var ring := _ring_center(center)
-	draw_arc(ring, 26.0, 0.0, TAU, 56, SHADOW, 5.0, true)
-	draw_arc(ring, 26.0, 0.0, TAU, 56, color, 2.2, true)
-	_cross(ring, 20.0, 34.0, color)
+	var radius := maxf(26.0, ring_radius)
+	draw_arc(ring, radius, 0.0, TAU, 72, SHADOW, 5.0, true)
+	draw_arc(ring, radius, 0.0, TAU, 72, color, 2.2, true)
+	_cross(ring, radius - 6.0, radius + 8.0, color)
 
 
 func _ring_center(center: Vector2) -> Vector2:

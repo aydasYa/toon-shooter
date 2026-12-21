@@ -22,7 +22,7 @@ func _ready() -> void:
 			shots = arg.trim_prefix("--shots=")
 	Net.test_mode = true
 	AudioServer.set_bus_mute(0, true)   # Leise testen
-	Net.port = { "ground": 7801, "heli": 7802, "weapons": 7803, "human": 7804, "sniper": 7805, "flight": 7806 }[part]   # Eigene Ports, stoert kein echtes Spiel.
+	Net.port = { "ground": 7801, "heli": 7802, "weapons": 7803, "human": 7804, "sniper": 7805, "flight": 7806, "grenades": 7807 }[part]   # Eigene Ports, stoert kein echtes Spiel.
 	Settings.mouse_sensitivity = 1.0
 	Settings.heli_sensitivity = 1.0
 	Net.player_name = role
@@ -403,6 +403,15 @@ func _client_weapons() -> void:
 	check("left helicopter", await wait_for(func() -> bool: return heli.pilot == 0, 3.0))
 	await wait(0.3)
 	check("hull visible and panel gone", heli.visual.body.visible and not ui._heli_panel.visible)
+	# Granaten als Mitspieler
+	me().teleport(Vector3(0, 0.1, 60))
+	me().head.rotation.x = 0.0
+	await wait(0.3)
+	press_grenade()
+	check("client throws three grenades", await wait_for(func() -> bool: return rules._rockets.size() == 3, 3.0))
+	await wait(3.0)
+	check("client grenades are gone after exploding", rules._rockets.is_empty())
+	check("server counts the throw", me().weapons.grenades == 1)
 
 
 ## Alles rund um die Figur, ohne Client: Ausdauer, Nachladen, Messer, Flugkurve, Bilder.
@@ -727,7 +736,9 @@ func _host_flight() -> void:
 				real.call(projectile, hit)
 	await wait(1.0)
 	print("[flight] shot lands %.2f m from the ring" % wanted.distance_to(landed[0]))
-	check("shot lands inside the ring", wanted.distance_to(landed[0]) < 0.6)
+	var gun := heli.muzzle_position()
+	var off := rad_to_deg((wanted - gun).angle_to(landed[0] - gun))
+	check("shot lands inside the ring", off < Weapons.DATA["minigun"].spread + 0.4)
 
 	# Vorwaerts, Richtungswechsel, Bremsen
 	heli.position = Vector3(0, 14, 60)
@@ -800,3 +811,131 @@ func _host_flight() -> void:
 	await wait(0.08)
 	await photo("7_hitmarker_out")
 	check("back on foot with the dot", not ui._crosshair.heli_mode and ui._crosshair.show_dot)
+
+
+## Drueckt einmal die echte Taste G.
+func press_grenade() -> void:
+	var event := InputEventAction.new()
+	event.action = "grenade"
+	event.pressed = true
+	Input.parse_input_event(event)
+
+
+## Wartet, bis die naechste Salve eingeschlagen ist, und gibt die drei Punkte zurueck.
+func _throw_grenades(photo_title: String) -> Array[Vector3]:
+	var points: Array[Vector3] = []
+	press_grenade()
+	await wait(0.15)
+	await photo(photo_title + "_hand")
+	await wait_for(func() -> bool: return rules._rockets.size() == 3, 3.0)
+	check("three grenades at once", rules._rockets.size() == 3)
+	for grenade: Projectile in rules._rockets.values():
+		var real := grenade.on_hit
+		grenade.on_hit = func(projectile: Projectile, hit: Dictionary) -> void:
+			points.append(hit.position)
+			real.call(projectile, hit)
+	await wait(0.35)
+	await photo(photo_title)
+	await wait_for(func() -> bool: return points.size() == 3, 6.0)
+	return points
+
+
+func _widest(points: Array[Vector3]) -> float:
+	var widest := 0.0
+	for a in points:
+		for b in points:
+			widest = maxf(widest, a.distance_to(b))
+	return widest
+
+
+## Streuung der Minigun, Dreifach-Granaten und ihr Schaden, ohne Client.
+func _host_grenades() -> void:
+	# Streuung rechnen
+	var worst := 0.0
+	var sum := 0.0
+	for i in 2000:
+		var angle := rad_to_deg(Vector3.FORWARD.angle_to(Weapons.scatter(Vector3.FORWARD, 2.4)))
+		worst = maxf(worst, angle)
+		sum += angle
+	check("minigun spread stays in its limit", worst < 2.45 and sum / 2000.0 > 1.0)
+
+	main._on_host()
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	await wait(0.3)
+	for i in 3:
+		rules.get_player(-1 - i).set_physics_process(false)   # Uebungsgegner stehen still.
+
+	# Schaden: eine Granate = 2/6, drei Granaten = raus. Fuer jede Klasse gleich.
+	for i in 3:
+		var id := -1 - i
+		var dummy := rules.get_player(id)
+		dummy.teleport(Vector3(-20.0 + 20.0 * i, 0.1, 66))
+	await wait(0.2)
+	for throw_number in 3:
+		for i in 3:
+			rules.launch("grenade", 1, rules.get_player(-1 - i).position + Vector3(0, 9, 0.2), Vector3.DOWN)
+		await wait(0.7)
+		var left: Array = [-1, -2, -3].map(func(id: int) -> int: return rules.stats[id].hp)
+		print("[grenades] hp left after %d: %s" % [throw_number + 1, left])
+		if throw_number == 0:
+			check("one grenade takes 2/6", left == [66, 53, 100])
+		elif throw_number == 2:
+			check("three grenades eliminate every class", left == [0, 0, 0])
+
+	# Aus dem Hubschrauber
+	var heli: Helicopter = main.get_node("World/Heli2")
+	me().teleport(heli.position + Vector3(3, 0.3, 0))
+	await wait(0.3)
+	me()._enter_or_exit()
+	await wait_for(func() -> bool: return heli.pilot == 1, 2.0)
+	heli.position = Vector3(0, 14, 60)
+	heli.velocity = Vector3.ZERO
+	await aim_heli(heli, Vector3(0, 0, -20))
+	hold("shoot")
+	await wait(1.0)
+	await photo("1_minigun_spray")
+	let_go("shoot")
+	hold("aim")
+	await wait(0.6)
+	await photo("2_zoom_ring")
+	let_go("aim")
+	await wait(0.6)
+
+	# Zu Fuss: nah und weit werfen
+	me()._enter_or_exit()
+	await wait_for(func() -> bool: return heli.pilot == 0, 2.0)
+	await wait(0.2)
+	var player := me()
+	player.teleport(Vector3(0, 0.1, 50))
+	await wait(0.3)
+	check("two throws ready", player.weapons.grenades == 2)
+	await aim_at(Vector3(0, 0, 41))
+	var near_target := Rules.aim_point(player.camera, player.arm, player)
+	var near := await _throw_grenades("3_near")
+	await photo("4_near_explosion")
+	check("gun is back after the throw", await wait_for(func() -> bool: return player.figure.gun.visible, 1.0))
+	player._first_person = true
+	player._apply_camera_mode()
+	await wait(0.4)
+	await aim_at(Vector3(0, 0, 16))
+	var far_target := Rules.aim_point(player.camera, player.arm, player)
+	var far := await _throw_grenades("5_far")
+	await photo("6_far_explosion")
+	var middle := (far[0] + far[1] + far[2]) / 3.0
+	print("[grenades] near %.0f m: %.1f m wide, far %.0f m: %.1f m wide, middle %.1f m off" % [
+		player.position.distance_to(near_target), _widest(near),
+		player.position.distance_to(far_target), _widest(far), middle.distance_to(far_target)])
+	check("farther throws spread wider", _widest(far) > _widest(near) * 1.8)
+	check("grenades land around the dot", middle.distance_to(far_target) < 2.0)
+	check("no throws left", player.weapons.grenades == 0)
+	press_grenade()
+	await wait(0.6)
+	check("empty means no throw", rules._rockets.is_empty())
+	check("grenades come back", await wait_for(func() -> bool: return player.weapons.grenades > 0, 9.0))
+	# In den Himmel gezielt: fliegt weit, aber nicht unendlich.
+	player.head.rotation.x = 0.8
+	var sky := await _throw_grenades("7_sky")
+	print("[grenades] sky throw lands %.0f m away" % player.position.distance_to(sky[0]))
+	check("longest throw is limited", player.position.distance_to(sky[0]) < 45.0)
+	await wait(0.3)
+	check("no grenades left behind", rules._rockets.is_empty())

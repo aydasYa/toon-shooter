@@ -12,7 +12,6 @@ const HEAD_HEIGHT := 1.45
 const HEAD_FACTOR := 2
 const SHOT_RANGE := 150.0
 const RESPAWN_SECONDS := 3.0
-const ROCKET_RADIUS := 5.0
 const ROCKET_MIN_DAMAGE := 25.0    # am Rand der Explosion, in der Mitte zaehlt weapons.gd
 const DUMMY_COUNT := 3   # Uebungsgegner, damit man auch allein testen kann.
 
@@ -105,18 +104,19 @@ static func aim_along(origin: Vector3, direction: Vector3, skip: float, own_body
 	return hit.position if hit else to
 
 
-## Nur Server: Kugel, Messer oder Rakete losschicken.
+## Nur Server: Kugel, Messer, Rakete oder Granate losschicken.
 func launch(kind: String, shooter_id: int, from: Vector3, direction: Vector3) -> void:
 	if direction.is_zero_approx():
 		return
-	var rocket_id := 0
-	if kind == "rocket":
+	var explodes: bool = Weapons.DATA[kind].has("radius")
+	var rocket_id := 0   # Raketen und Granaten bekommen eine Nummer, damit alle dieselbe meinen.
+	if explodes:
 		rocket_id = _next_rocket
 		_next_rocket += 1
 	_show_projectile.rpc(kind, shooter_id, from, direction, rocket_id)
 	var projectile := _create_projectile(kind, shooter_id, from, direction, rocket_id)
 	# Nur das Geschoss auf dem Server darf Schaden machen. Dem Client glauben wir keinen Treffer.
-	projectile.on_hit = _rocket_hit.bind(rocket_id) if kind == "rocket" else _bullet_hit
+	projectile.on_hit = _explosive_hit.bind(rocket_id) if explodes else _bullet_hit
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -144,9 +144,10 @@ func _create_projectile(kind: String, shooter_id: int, from: Vector3, direction:
 	var heli := Helicopter.piloted_by(get_tree(), shooter_id)
 	if heli:
 		projectile.ignore.append(heli.get_rid())
-	if kind == "rocket":
+	if rocket_id != 0:
 		_rockets[rocket_id] = projectile
-		Sfx.play_at("rocket", from)
+		if kind == "rocket":
+			Sfx.play_at("rocket", from)
 	world.add_child(projectile)
 	return projectile
 
@@ -197,28 +198,42 @@ func _hit_heli(heli: Helicopter, damage: int, shooter_id: int) -> void:
 	heli.take_damage(damage, shooter_id)
 
 
-# --- Raketen ---
+# --- Raketen und Granaten ---
 
-## Nur Server: Schaden fuer alle in der Naehe, in der Mitte am meisten.
-func _rocket_hit(rocket: Projectile, hit: Dictionary, rocket_id: int) -> void:
+## Nur Server: Schaden fuer alle in der Naehe.
+func _explosive_hit(rocket: Projectile, hit: Dictionary, rocket_id: int) -> void:
 	var shooter_id := rocket.shooter_id
+	var data: Dictionary = Weapons.DATA[rocket.kind]
 	var own_heli := Helicopter.piloted_by(get_tree(), shooter_id)
 	# Etwas vor der Wand explodieren, damit der Knall nicht in ihr steckt.
 	var point: Vector3 = hit.position - rocket.velocity.normalized() * 0.3
-	_end_rocket.rpc(rocket_id, point)
+	_end_rocket.rpc(rocket_id, point, data.radius)
 	if not stats.has(shooter_id):
 		return   # Der Schuetze hat das Spiel verlassen.
 	for player: Player in players.get_children():
 		var center := player.global_position + Vector3.UP
 		var distance := point.distance_to(center)
-		if player.vehicle or distance > ROCKET_RADIUS or _wall_between(point, center):
+		if player.vehicle or distance > data.radius or _wall_between(point, center):
 			continue
-		var damage := roundi(lerpf(Weapons.DATA["rocket"].damage, ROCKET_MIN_DAMAGE, distance / ROCKET_RADIUS))
-		_damage_player(player.name.to_int(), damage, shooter_id)
+		var id := player.name.to_int()
+		_damage_player(id, _blast_damage(data, distance, _full_hp(id)), shooter_id)
 	for heli: Helicopter in get_tree().get_nodes_in_group("helicopters"):
-		if heli != own_heli and point.distance_to(heli.global_position + Vector3.UP) < ROCKET_RADIUS:
-			_hit_heli(heli, Weapons.DATA["rocket"].heli_damage, shooter_id)
+		if heli != own_heli and point.distance_to(heli.global_position + Vector3.UP) < data.radius:
+			var damage: int = data.get("heli_damage", _blast_damage(data, 0.0, Helicopter.MAX_HP))
+			_hit_heli(heli, damage, shooter_id)
 
+
+func _full_hp(id: int) -> int:
+	return Classes.LIST[stats[id].class_id].hp if stats.has(id) else 1
+
+
+## Granate: immer derselbe Anteil am vollen Leben, egal welche Klasse.
+## Aufgerundet, damit drei Granaten (3 x 2/6) wirklich reichen.
+## Rakete: in der Mitte am meisten, am Rand weniger.
+func _blast_damage(data: Dictionary, distance: float, full_hp: int) -> int:
+	if data.has("hp_share"):
+		return ceili(full_hp * data.hp_share)
+	return roundi(lerpf(data.damage, ROCKET_MIN_DAMAGE, distance / data.radius))
 
 func _wall_between(from: Vector3, to: Vector3) -> bool:
 	var query := PhysicsRayQueryParameters3D.create(from, to)
@@ -227,9 +242,9 @@ func _wall_between(from: Vector3, to: Vector3) -> bool:
 
 
 @rpc("authority", "call_local", "reliable")
-func _end_rocket(rocket_id: int, point: Vector3) -> void:
-	Toon.explosion(world, point, ROCKET_RADIUS * 0.7)
-	Sfx.play_at("explosion", point, 6.0)
+func _end_rocket(rocket_id: int, point: Vector3, radius: float) -> void:
+	Toon.explosion(world, point, radius * 0.7)
+	Sfx.play_at("explosion", point, 6.0 if radius > 4.0 else 1.0)   # Granaten knallen dreimal, darum leiser.
 	var rocket: Variant = _rockets.get(rocket_id)
 	if is_instance_valid(rocket):
 		rocket.queue_free()

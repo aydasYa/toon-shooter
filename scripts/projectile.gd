@@ -1,6 +1,6 @@
 class_name Projectile
 extends Node3D
-## Alles, was fliegt: Kugel, Wurfmesser oder Rakete.
+## Alles, was fliegt: Kugel, Wurfmesser, Rakete oder Granate.
 ## Jeder PC rechnet dieselbe Flugkurve und zeigt sie an. Schaden macht nur der Server.
 
 const BLEND_SECONDS := 0.12
@@ -42,7 +42,7 @@ func _physics_process(delta: float) -> void:
 		return
 	_path = to
 	if _age * _data.speed > Weapons.MAX_RANGE:
-		if kind == "rocket" and on_hit.is_valid():
+		if _data.has("radius") and on_hit.is_valid():
 			on_hit.call(self, { "position": _path, "collider": null })
 		queue_free()
 		return
@@ -50,6 +50,8 @@ func _physics_process(delta: float) -> void:
 	_face_flight()
 	if kind == "knife":
 		_spinner.rotate_x(-22.0 * delta)
+	elif kind == "grenade":
+		_spinner.rotate_x(-9.0 * delta)
 	elif kind == "rocket":
 		_make_smoke(delta)
 
@@ -58,8 +60,8 @@ func _impact(hit: Dictionary) -> void:
 	if on_hit.is_valid():
 		on_hit.call(self, hit)
 	set_physics_process(false)
-	if kind == "rocket":
-		# Die Explosion meldet der Server an alle (rules.gd), er raeumt die Rakete auch weg.
+	if _data.has("radius"):
+		# Die Explosion meldet der Server an alle (rules.gd), er raeumt das Geschoss auch weg.
 		hide()
 		get_tree().create_timer(2.0).timeout.connect(queue_free)
 	elif kind == "knife" and hit.collider is StaticBody3D:
@@ -84,6 +86,10 @@ func _build() -> void:
 		Toon.box(self, Vector3(0.18, 0.18, 0.8), Vector3.ZERO, Color("e8e4d8"), 0.02)
 		Toon.box(self, Vector3(0.2, 0.2, 0.2), Vector3(0, 0, -0.45), Color("d9472f"), 0.02)
 		Toon.sphere(self, 0.16, Vector3(0, 0, 0.5), Color("ffb52e"), 0.0)
+	elif kind == "grenade":
+		_spinner = Node3D.new()
+		add_child(_spinner)
+		_spinner.add_child(WeaponModel.grenade(0.15))
 	elif kind == "knife":
 		_spinner = Node3D.new()
 		add_child(_spinner)

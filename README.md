@@ -21,6 +21,7 @@ Mitspieler geben die IP-Adresse des Hosts ein und klicken auf **Join game** (UDP
 | Rechte Maustaste | zielen (von außen: Zoom, Ich-Perspektive: durchs Visier) | Zoom |
 | R | nachladen (18 Schuss) | |
 | Q (oder 1 und 2) | Waffe / Wurfmesser | Minigun / Raketen |
+| G | drei Granaten auf einmal werfen | |
 | V | Perspektive wechseln | Cockpit |
 | E | einsteigen | aussteigen |
 | Strg | | bremsen |
@@ -32,7 +33,11 @@ Lautstärke, Empfindlichkeit und die umgekehrte Maus stellst du unter **Settings
 
 ## Zielen im Hubschrauber
 
-Der Punkt in der Mitte zeigt, wohin du zielst. Der Ring zeigt, wohin die Waffe gerade wirklich zeigt, und zieht träge nach. Liegen beide übereinander, werden sie grün und der Schuss landet genau dort.
+Der Punkt in der Mitte zeigt, wohin du zielst. Der Ring zeigt, wohin die Waffe gerade wirklich zeigt, und zieht träge nach. Liegen beide übereinander, werden sie grün und die Schüsse landen dort. Die Minigun streut innerhalb des Rings.
+
+## Granaten
+
+Alle drei Klassen werfen mit G drei Granaten auf einmal. Je weiter der Wurf, desto weiter liegen sie auseinander. Eine Granate nimmt 2/6 vom vollen Leben. Schaden, Streuung und Tempo aller Waffen stehen in `scripts/weapons.gd`.
 
 ## Fluggefühl ändern
 

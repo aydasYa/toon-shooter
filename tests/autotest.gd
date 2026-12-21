@@ -345,8 +345,9 @@ func _client_weapons() -> void:
 	# Cockpit
 	heli.rig.set_inside(true)
 	heli.apply_view()
+	await wait(0.7)
 	await aim_heli(heli, Vector3(0, 2, -20))
-	await wait(0.3)
+	await wait(0.2)
 	check("cockpit visible, hull hidden", heli.cockpit.visible and not heli.visual.body.visible)
 	await photo("1_cockpit")
 	hold("aim")
@@ -664,6 +665,15 @@ func _host_flight() -> void:
 	print("[flight] top speed %.1f m/s, height change %.2f m" % [-full.velocity.z, full.position.y])
 	check("reaches top forward speed", absf(-full.velocity.z - 24.0) < 1.0)
 	check("keeps its height in fast flight", absf(full.position.y) < 0.3)
+	var backward := _simulate(60, 8.0, func(flight: HeliFlight, _t: float) -> void: flight.stick = Vector2(0, 1))
+	var sideways := _simulate(60, 8.0, func(flight: HeliFlight, _t: float) -> void: flight.stick = Vector2(1, 0))
+	print("[flight] backward %.1f m/s, sideways %.1f m/s" % [backward.velocity.z, sideways.velocity.x])
+	check("backward has its own top speed", absf(backward.velocity.z - 14.0) < 1.0 and backward.tilt.y > 0.25)
+	check("sideways has its own top speed", absf(sideways.velocity.x - 17.0) < 1.0 and sideways.tilt.x > 0.3)
+	var climb := _simulate(60, 4.0, func(flight: HeliFlight, _t: float) -> void: flight.lift_input = 1.0)
+	var sink := _simulate(60, 4.0, func(flight: HeliFlight, _t: float) -> void: flight.lift_input = -1.0)
+	print("[flight] climb %.1f m/s, sink %.1f m/s" % [climb.velocity.y, sink.velocity.y])
+	check("climbs and sinks near its limits", absf(climb.velocity.y - 10.0) < 1.0 and absf(sink.velocity.y + 9.0) < 1.0)
 	var mixed := func(flight: HeliFlight, t: float) -> void:
 		flight.stick = Vector2(1, -1).limit_length() if t < 1.5 else Vector2(-1, 0)
 		flight.lift_input = 1.0 if t < 1.0 else 0.0
@@ -697,7 +707,18 @@ func _host_flight() -> void:
 	await wait(0.3)
 	me()._enter_or_exit()
 	await wait_for(func() -> bool: return heli.pilot == 1, 2.0)
+	# Mit gemerkter Cockpit-Ansicht einsteigen: erst ankommen, dann Cockpit zeigen.
+	heli.rig.inside = true
+	await wait_for(func() -> bool: return heli.rig.camera.current, 0.3)
+	check("hull stays until the camera arrives", heli.visual.body.visible and not heli.cockpit.visible)
+	heli.rig.inside = false
+	check("camera glides in when entering",
+			await wait_for(func() -> bool: return heli.rig._entering > 0.0 and heli.rig.camera.current, 0.3))
 	hold("jump")
+	await wait(0.7)
+	check("camera has arrived", heli.rig._entering == 0.0 and heli.rig.arm.spring_length > 11.0)
+	check("rotor blows dust near the ground", heli.visual._dust.emitting)
+	await photo("0_takeoff_dust")
 	check("takes off", await wait_for(func() -> bool: return heli.position.y > 12.0, 5.0))
 	let_go("jump")
 	await wait(2.5)   # Nach dem Steigen kurz auslaufen lassen.
@@ -709,6 +730,23 @@ func _host_flight() -> void:
 		high = maxf(high, heli.position.y)
 	print("[flight] hover moves %.3f m" % (high - low))
 	check("hovers calmly", high - low < 0.05)
+	check("no dust high up", not heli.visual._dust.emitting)
+
+	# Kamerafahrt ins Cockpit: kein Sprung zwischen zwei Bildern
+	var farthest := 0.0
+	var camera_at := heli.rig.camera.global_position
+	heli.rig.set_inside(true)
+	var frames := 0
+	while not heli.rig.in_cockpit() and frames < 300:
+		await get_tree().process_frame
+		farthest = maxf(farthest, camera_at.distance_to(heli.rig.camera.global_position))
+		camera_at = heli.rig.camera.global_position
+		frames += 1
+	print("[flight] camera needs %d frames into the cockpit, biggest step %.1f m" % [frames, farthest])
+	check("camera glides into the cockpit", frames > 3 and farthest < 8.0 and heli.cockpit.visible)
+	heli.rig.set_inside(false)
+	await wait(0.5)
+	check("hull is back outside", heli.visual.body.visible and not heli.cockpit.visible)
 
 	# Fadenkreuz: Maus reisst zur Seite, der Ring kommt nach.
 	Settings.heli_sensitivity = 1.0
@@ -772,7 +810,10 @@ func _host_flight() -> void:
 	print("[flight] biggest change in one step %.2f m/s" % jump)
 	check("no sudden jumps in speed", jump < 0.8)
 	hold("back")
-	await wait(0.9)
+	await wait(1.4)
+	check("flies backward with the nose up", heli.flight.tilt.y > 0.2 and heli.visual.rotation.x > 0.2
+			and heli.velocity.rotated(Vector3.UP, -heli.rotation.y).z > 3.0)
+	await photo("4b_backward")
 	let_go("back")
 	hold("brake")
 	await wait(1.6)

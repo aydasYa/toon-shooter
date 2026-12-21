@@ -26,6 +26,7 @@ var _net_yaw := 0.0
 var _net_velocity := Vector3.ZERO
 var _net_tilt := Vector2.ZERO
 var _was_on_floor := true
+var _turn_rate := 0.0          # Gemessenes Drehtempo, auch bei fremden Piloten bekannt.
 
 @onready var flight: HeliFlight = $Flight
 @onready var visual: HeliVisual = $Visual
@@ -53,8 +54,8 @@ func _ready() -> void:
 
 func use_camera() -> void:
 	flight.settle(rotation.y, -0.15)
-	apply_view()
 	rig.start()
+	apply_view()
 
 
 func can_enter(player: Player) -> bool:
@@ -109,13 +110,36 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if intact:
-		if _is_controller():
-			_fly(delta)
-		else:
-			_follow_network(delta)
+	if not intact:
+		return
+	var old_yaw := rotation.y
+	if _is_controller():
+		_fly(delta)
+	else:
+		_follow_network(delta)
+	_turn_rate = clampf(angle_difference(old_yaw, rotation.y) / delta, -4.0, 4.0)
+
+
+## Nur Optik. Die Physik rechnet 60-mal pro Sekunde, der Monitor zeigt oft mehr Bilder.
+func _process(delta: float) -> void:
+	if not intact:
+		return
+	var ahead := smooth_offset()
 	var tilt := flight.tilt if _is_controller() else _net_tilt
-	visual.animate(delta, velocity, rotation.y, tilt, flight.rotor_power, _was_on_floor)
+	visual.animate(delta, velocity, _turn_rate, tilt, flight.rotor_power, _was_on_floor, ahead)
+	cockpit.transform = ahead
+
+
+## Kleines Stueck, das er seit dem letzten Physik-Schritt schon weitergeflogen ist.
+## Ohne das wuerde er auf schnellen Monitoren leicht ruckeln.
+func smooth_offset() -> Transform3D:
+	var seconds := Engine.get_physics_interpolation_fraction() / Engine.physics_ticks_per_second
+	return Transform3D(Basis(Vector3.UP, _turn_rate * seconds),
+			velocity.rotated(Vector3.UP, -rotation.y) * seconds)
+
+
+func smooth_transform() -> Transform3D:
+	return global_transform * smooth_offset()
 
 
 func _fly(delta: float) -> void:
@@ -135,10 +159,8 @@ func _fly(delta: float) -> void:
 		position.y = MAX_HEIGHT
 		velocity.y = minf(velocity.y, 0.0)
 
-	if is_own_flight():
-		rig.update(delta)
-		if _has_control():
-			weapons.control(delta, rig.camera)
+	if is_own_flight() and _has_control():
+		weapons.control(delta, rig.camera)
 
 	_net_position = position
 	_net_yaw = rotation.y
@@ -289,6 +311,6 @@ func _set_state(new_pilot: int, new_hp: int, new_intact: bool) -> void:
 
 ## Cockpit oder Aussenhuelle zeigen. Das Cockpit sieht nur der eigene Pilot.
 func apply_view() -> void:
-	var inside := rig.inside and is_own_flight()
+	var inside := rig.in_cockpit() and is_own_flight()
 	cockpit.visible = inside
 	visual.body.visible = not inside

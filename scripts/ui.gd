@@ -17,6 +17,7 @@ var _class_choice: OptionButton
 var _crosshair: Crosshair
 var _debug: Label
 var _debug_on := false
+var _heli: Helicopter            # Der Hubschrauber, den man selbst fliegt
 var _health: ProgressBar
 var _scores: Label
 var _news: Label
@@ -62,16 +63,9 @@ func show_heli(heli: Helicopter) -> void:
 	_heli_panel.visible = heli != null
 	_crosshair.heli_mode = heli != null
 	_debug.visible = _debug_on and heli != null
+	_heli = heli
 	if heli == null:
 		return
-	# Der Ring liegt dort im Bild, wohin die Waffe gerade wirklich zeigt.
-	var camera := heli.rig.camera
-	var far := camera.global_position + heli.gun_direction() * 100.0
-	if not camera.is_position_behind(far):
-		_crosshair.ring_offset = camera.unproject_position(far) - _crosshair.size / 2.0
-	# So gross wie die Streuung, damit alle Schuesse im Ring landen (auch beim Zoomen).
-	var pixels := _crosshair.size.y / 2.0 / tan(deg_to_rad(camera.fov / 2.0))
-	_crosshair.ring_radius = tan(deg_to_rad(heli.weapons.spread())) * pixels
 	if _debug.visible:
 		_debug.text = heli.flight.debug_text(heli.velocity, heli.rotation.y)
 	var weapons := heli.weapons
@@ -88,6 +82,21 @@ func show_heli(heli: Helicopter) -> void:
 	# Von Gelb nach Rot, je heisser die Waffe ist.
 	_heat_fill.bg_color = Color("f2c230").lerp(Color("e0332b"),
 			1.0 if weapons.overheated else weapons.heat)
+
+
+## Der Ring liegt dort im Bild, wohin die Waffe gerade wirklich zeigt.
+## Bei jedem Bild neu, sonst wuerde er beim Drehen zittern.
+func _process(_delta: float) -> void:
+	if _heli == null:
+		return
+	var camera := _heli.rig.camera
+	var direction := _heli.gun_direction().rotated(Vector3.UP, _heli.smooth_offset().basis.get_euler().y)
+	var far := camera.global_position + direction * 100.0
+	if not camera.is_position_behind(far):
+		_crosshair.ring_offset = camera.unproject_position(far) - _crosshair.size / 2.0
+	# So gross wie die Streuung, damit alle Schuesse im Ring landen (auch beim Zoomen).
+	var pixels := _crosshair.size.y / 2.0 / tan(deg_to_rad(camera.fov / 2.0))
+	_crosshair.ring_radius = tan(deg_to_rad(_heli.weapons.spread())) * pixels
 
 
 ## Waffe und Schuss unten rechts. null = nichts anzeigen.

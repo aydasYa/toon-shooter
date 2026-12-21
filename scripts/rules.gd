@@ -44,6 +44,8 @@ func add_player(id: int, player_name: String, class_id: int) -> void:
 	var clean_name := player_name.strip_edges().left(16)
 	if clean_name.is_empty():
 		clean_name = "Player"
+	if id != 1:
+		_use_map.rpc_id(id, world.map_id)   # Zuerst die Karte, dann die Figur.
 	_add(id, clean_name, clampi(class_id, 0, Classes.LIST.size() - 1), _smaller_team())
 	if id != 1:
 		for heli: Helicopter in get_tree().get_nodes_in_group("helicopters"):
@@ -290,6 +292,11 @@ func _respawn(id: int) -> void:
 
 
 # --- Nachrichten vom Server an alle ---
+
+@rpc("authority", "reliable")
+func _use_map(map_id: int) -> void:
+	world.load_map(map_id)
+
 
 @rpc("authority", "call_local", "reliable")
 func _send_stats(new_stats: Dictionary) -> void:

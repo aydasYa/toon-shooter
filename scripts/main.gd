@@ -40,7 +40,8 @@ func _on_host() -> void:
 		return
 	ui.show_game()
 	rules.add_player(1, Net.player_name, Net.class_id)
-	$World.bake_paths()
+	rules.world.load_map(Net.map_id)
+	rules.world.bake_paths()
 	rules.add_bots()
 
 

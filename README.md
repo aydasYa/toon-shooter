@@ -31,6 +31,10 @@ Mitspieler geben die IP-Adresse des Hosts ein und klicken auf **Join game** (UDP
 
 Lautstärke, Empfindlichkeit und die umgekehrte Maus stellst du unter **Settings** ein (Hauptmenü oder Esc).
 
+## Karten
+
+Der Host wählt die Karte im Hauptmenü. **Village** ist ein italienisches Bergdorf mit römischen Ruinen. Hinter den Bergen links und rechts ist ein Hubschrauber außer Schussweite, dort gibt es je einen zweiten Landeplatz. **Training ground** ist die kleine übungskarte. Neue Karten kommen in den Ordner `scripts/maps`.
+
 ## Zielen im Hubschrauber
 
 Der Punkt in der Mitte zeigt, wohin du zielst. Der Ring zeigt, wohin die Waffe gerade wirklich zeigt, und zieht träge nach. Liegen beide übereinander, werden sie grün und die Schüsse landen dort. Die Minigun streut innerhalb des Rings.
@@ -41,7 +45,7 @@ Alle drei Klassen werfen mit G drei Granaten auf einmal. Je weiter der Wurf, des
 
 ## Bots
 
-Drei Bots suchen und beschießen dich. Sie sehen nicht durch Wände, brauchen einen Moment zum Reagieren und mÜssen nachladen. Ihre Genauigkeit steht oben in `scripts/bot_brain.gd`: `ACCURACY` von 0 bis 10, eingestellt ist 6.6. Hubschrauber greifen sie erstmal nicht an (`ATTACK_HELICOPTERS`).
+Drei Bots (Soldier 1, Sniper 1, Gunner 1) suchen und beschießen dich. Sie sehen nicht durch Wände, brauchen einen Moment zum Reagieren und mÜssen nachladen. Ihre Genauigkeit steht oben in `scripts/bot_brain.gd`: `ACCURACY` von 0 bis 10, eingestellt ist 6.6. Hubschrauber greifen sie erstmal nicht an (`ATTACK_HELICOPTERS`).
 
 ## Fluggefühl ändern
 

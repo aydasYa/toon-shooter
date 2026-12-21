@@ -10,6 +10,7 @@ var main: Node3D
 var rules: Rules
 var ui: GameUI
 var _held := {}
+var _down_key: InputEventKey
 
 
 func _ready() -> void:
@@ -22,16 +23,19 @@ func _ready() -> void:
 			shots = arg.trim_prefix("--shots=")
 	Net.test_mode = true
 	AudioServer.set_bus_mute(0, true)   # Leise testen
-	Net.port = { "ground": 7801, "heli": 7802, "weapons": 7803, "human": 7804, "sniper": 7805, "flight": 7806, "grenades": 7807, "bots": 7808 }[part]   # Eigene Ports, stoert kein echtes Spiel.
+	Net.port = { "ground": 7801, "heli": 7802, "weapons": 7803, "human": 7804, "sniper": 7805, "flight": 7806, "grenades": 7807, "bots": 7808, "village": 7809 }[part]   # Eigene Ports, stoert kein echtes Spiel.
 	Settings.mouse_sensitivity = 1.0
 	Settings.heli_sensitivity = 1.0
 	Net.player_name = role
 	Net.class_id = Classes.SOLDIER if role == "host" else Classes.GUNNER
+	# Der Dorf-Client startet absichtlich mit der falschen Karte: Der Host muss sie ihm schicken.
+	Net.map_id = World.VILLAGE if part == "village" and role == "host" else World.TRAINING
 	BotBrain.attack = part == "bots"   # Sonst wuerden die Bots jeden anderen Test stoeren.
 	if part == "sniper":
 		Net.class_id = Classes.SNIPER
 	main = load("res://scenes/main.tscn").instantiate()
 	add_child(main)
+	_ignore_real_input()
 	rules = main.get_node("Rules")
 	ui = main.get_node("UI")
 	# Sicherheitsnetz: niemals ewig laufen.
@@ -41,6 +45,18 @@ func _ready() -> void:
 	await call("_%s_%s" % [role, part])
 	print("[%s %s] FINISHED failed=%d" % [part, role, failed])
 	get_tree().quit(1 if failed else 0)
+
+
+## Wer nebenbei am PC arbeitet, soll den Test nicht stoeren, und der Test ihn nicht:
+## Die Fenster nehmen weder Fokus noch echte Klicks und Tasten an.
+func _ignore_real_input() -> void:
+	if DisplayServer.get_name() != "headless":
+		DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_NO_FOCUS, true)
+		DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_MOUSE_PASSTHROUGH, true)
+	_down_key = InputMap.action_get_events("down")[0]
+	for action in InputMap.get_actions():
+		if not action.begins_with("ui_"):
+			InputMap.action_erase_events(action)
 
 
 ## Taste gedrueckt halten. Godot laesst Tasten los, wenn das Fenster den Fokus verliert.
@@ -290,7 +306,7 @@ func _client_heli() -> void:
 	await wait(0.8)
 	let_go("down")
 	check("shift makes it sink", heli.position.y < height - 1.0)
-	var shift := InputMap.action_get_events("down")[0] as InputEventKey
+	var shift := _down_key
 	check("sink key is shift", shift.physical_keycode == KEY_SHIFT)
 	ui._set_pause(true)
 	await wait(0.1)
@@ -1139,3 +1155,134 @@ func _host_bots() -> void:
 	print("[bots] walked in 4 s: ", ways)
 	check("all bots move around", ways.values().all(func(way: float) -> bool: return way > 6.0))
 	check("bots leave each other alone", rules.stats[-2].outs == 0 and rules.stats[-3].outs == 0)
+
+
+## Trifft ein Strahl zwischen zwei Punkten Berg oder Haus?
+func _blocked(from: Vector3, to: Vector3) -> bool:
+	var query := PhysicsRayQueryParameters3D.create(from, to)
+	var hit := rules.world.get_world_3d().direct_space_state.intersect_ray(query)
+	return not hit.is_empty() and hit.collider is StaticBody3D
+
+
+func _host_village() -> void:
+	await photo("0_menu")
+	var began := Time.get_ticks_msec()
+	main._on_host()
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	var map := rules.world.map as VillageMap
+	check("village is loaded", map != null)
+	print("[village] %d houses, %d triangles, %d ms to host" % [
+		map.houses, map.triangles, Time.get_ticks_msec() - began])
+	await wait(0.6)
+	check("standing on the ground", me().is_on_floor() and absf(me().position.y) < 0.3)
+
+	# Alle Startplaetze sind frei
+	var space := me().get_world_3d().direct_space_state
+	var body := CapsuleShape3D.new()
+	body.radius = 0.4
+	body.height = 1.8
+	var blocked := []
+	for spawn: Vector3 in map.blue_spawns + map.red_spawns + map.bot_spawns:
+		for x: float in [-2.0, 0.0, 2.0]:
+			for z: float in [-2.0, 0.0, 2.0]:
+				var query := PhysicsShapeQueryParameters3D.new()
+				query.shape = body
+				query.transform.origin = spawn + Vector3(x, 1.0, z)
+				for hit in space.intersect_shape(query):
+					if hit.collider is StaticBody3D:
+						blocked.append(spawn + Vector3(x, 0, z))
+	check("all spawns are free", blocked.is_empty())
+	if not blocked.is_empty():
+		print("[village] blocked: ", blocked)
+
+	# Wege: von Lager zu Lager und in die wichtigen Orte
+	var nav := me().get_world_3d().navigation_map
+	began = Time.get_ticks_msec()
+	check("paths are ready", await wait_for(func() -> bool:
+		return NavigationServer3D.map_get_path(nav, Vector3(-62, 0, 0), Vector3(62, 0, 0), true).size() > 1, 20.0))
+	print("[village] paths ready after %.1f s" % ((Time.get_ticks_msec() - began) / 1000.0))
+	for spot: Array in [["red camp", Vector3(62, 0, 0)], ["church", Vector3(0, 0, -28)], ["arena", Vector3(0, 0, 63)],
+			["house", Vector3(21, 0, -10)], ["temple hall", Vector3(0, 0, 21)], ["vineyard", Vector3(20, 0, -66)]]:
+		var path := NavigationServer3D.map_get_path(nav, Vector3(-62, 0, 0), spot[1], true)
+		check("way to the %s" % spot[0], path.size() > 0 and path[-1].distance_to(spot[1]) < 1.5)
+
+	# Hinter dem Berg ist ein Hubschrauber sicher
+	var seen := 0
+	for x: float in [-45.0, -20.0, 0.0, 20.0, 45.0, 60.0]:
+		for z: float in [-30.0, 0.0, 30.0]:
+			for heli_z: float in [-45.0, -30.0, 30.0, 45.0]:
+				if not _blocked(Vector3(x, 1.6, z), Vector3(118, 9, heli_z)):
+					seen += 1
+	print("[village] helicopter behind the ridge seen from %d of 72 places" % seen)
+	check("helicopter can hide behind the ridge", seen == 0)
+
+	# Rundgang mit Fotos
+	var view := Camera3D.new()
+	add_child(view)
+	view.make_current()
+	ui._hud.hide()
+	for shot: Array in [
+		["1_overview", Vector3(70, 60, 95), Vector3(0, 0, -5)],
+		["2_piazza", Vector3(12, 5, 14), Vector3(-3, 4, -14)],
+		["3_street", Vector3(50, 2.2, 1), Vector3(0, 4, -2)],
+		["4_temple", Vector3(-12, 4, 2), Vector3(3, 5, 26)],
+		["5_arena", Vector3(-14, 13, 40), Vector3(0, 2, 66)],
+		["6_aqueduct", Vector3(26, 7, -84), Vector3(-10, 6, -40)],
+		["7_camp", Vector3(-72, 7, 14), Vector3(-45, 2, -8)],
+		["8_valley", Vector3(122, 12, 60), Vector3(110, 6, -20)],
+		["9_alley", Vector3(38.5, 1.8, 17.4), Vector3(15, 3, 17.6)],
+		["9b_inside", Vector3(18.5, 1.7, 12.5), Vector3(22, 1.5, 6)],
+		["9c_above", Vector3(0, 190, 1), Vector3.ZERO],
+	]:
+		view.look_at_from_position(shot[1], shot[2])
+		await wait(0.12)
+		await photo(shot[0])
+	ui._hud.show()
+	me().camera.make_current()
+
+	check("client was here", await wait_for(func() -> bool: return human_ids().size() == 2, 10.0))
+
+	# Bots im Dorf: laufen sie wirklich herum?
+	var ways := {}
+	BotBrain.attack = true
+	me().teleport(Vector3(-124, 0.3, 0))
+	for id in [-1, -2, -3]:
+		ways[id] = 0.0
+	for step in 50:
+		var before := {}
+		for id: int in ways:
+			before[id] = rules.get_player(id).position
+		await wait(0.1)
+		for id: int in ways:
+			ways[id] += before[id].distance_to(rules.get_player(id).position)
+	print("[village] bots walked in 5 s: ", ways)
+	check("bots walk through the village", ways.values().all(func(way: float) -> bool: return way > 8.0))
+	print("[village] frames per second: %d" % Engine.get_frames_per_second())
+	BotBrain.attack = false
+
+	# Fliegen: einsteigen und abheben
+	var heli: Helicopter = rules.world.get_node("Heli1")
+	me().teleport(heli.position + Vector3(3, 0.1, 0))
+	await wait(0.2)
+	heli.request_enter.rpc_id(1)
+	check("helicopter waits in the camp", await wait_for(func() -> bool: return heli.pilot == 1, 2.0))
+	hold("jump")
+	await wait(3.5)
+	let_go("jump")
+	check("helicopter takes off", heli.position.y > 8.0)
+	await photo("a_flying")
+
+
+func _client_village() -> void:
+	check("starts with the other map", rules.world.map is TrainingMap)
+	await wait(3.0)
+	main._on_join("127.0.0.1")
+	check("client joined", await wait_for(func() -> bool: return me() != null, 10.0))
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	check("host sent the village", rules.world.map is VillageMap)
+	await wait(1.0)
+	check("client stands on the ground", me().is_on_floor() and absf(me().position.y) < 0.3)
+	check("client starts in the red camp", me().position.x > 55.0)
+	await photo("1_red_camp")
+	print("[village client] frames per second: %d" % Engine.get_frames_per_second())
+	await wait(4.0)   # Vor dem Host gehen, sonst laedt das Spiel das Menue neu.

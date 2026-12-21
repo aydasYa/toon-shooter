@@ -14,6 +14,7 @@ var _status: Label
 var _name_field: LineEdit
 var _address_field: LineEdit
 var _class_choice: OptionButton
+var _map_choice: OptionButton
 var _crosshair: Crosshair
 var _debug: Label
 var _debug_on := false
@@ -200,7 +201,12 @@ func _show_hit(out: bool) -> void:
 
 func _build_menu() -> void:
 	var box := _centered_box()
-	_menu = box.get_parent()
+	_menu = _full_screen()
+	var shade := ColorRect.new()   # Dunkler Hintergrund, damit man alles gut lesen kann.
+	shade.color = Color("15151c99")
+	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_menu.add_child(shade)
+	box.get_parent().reparent(_menu)
 	box.add_child(_label("TOON SHOOTER", 52))
 	_name_field = _field("Your name", "")
 	box.add_child(_name_field)
@@ -209,6 +215,12 @@ func _build_menu() -> void:
 	for data in Classes.LIST:
 		_class_choice.add_item("Class: " + data.name)
 	box.add_child(_class_choice)
+	_map_choice = OptionButton.new()
+	_map_choice.custom_minimum_size = Vector2(0, 42)
+	for map_name in World.MAP_NAMES:
+		_map_choice.add_item("Map: " + map_name)
+	_map_choice.selected = Net.map_id
+	box.add_child(_map_choice)
 	box.add_child(_button("Host game", _on_host))
 	_address_field = _field("Host address", "127.0.0.1")
 	box.add_child(_address_field)
@@ -350,6 +362,7 @@ func _on_join() -> void:
 
 func _remember_choices() -> void:
 	Net.class_id = _class_choice.selected
+	Net.map_id = _map_choice.selected
 	if not _name_field.text.strip_edges().is_empty():
 		Net.player_name = _name_field.text
 

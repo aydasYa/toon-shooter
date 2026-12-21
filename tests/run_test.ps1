@@ -10,7 +10,8 @@ $shots = $Out.Replace('\', '/')
 $groups = @(
 	@('ground-host', 'ground-client', 'flight-host', 'sniper-host'),
 	@('heli-host', 'heli-client', 'human-host', 'bots-host'),
-	@('weapons-host', 'weapons-client', 'grenades-host')
+	@('weapons-host', 'weapons-client', 'grenades-host'),
+	@('village-host', 'village-client')
 )
 foreach ($group in $groups) {
 	$names = @($group | Where-Object { $Parts.Count -eq 0 -or $Parts -contains ($_ -split '-')[0] })

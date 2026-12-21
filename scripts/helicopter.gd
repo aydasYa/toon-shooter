@@ -52,6 +52,13 @@ func _ready() -> void:
 	apply_view()
 
 
+## Neuer Stammplatz, wenn die Karte wechselt.
+func move_home(place: Vector3) -> void:
+	_home = place
+	_net_position = place
+	position = place
+
+
 func use_camera() -> void:
 	flight.settle(rotation.y, -0.15)
 	rig.start()
@@ -152,7 +159,7 @@ func _fly(delta: float) -> void:
 	_check_impact(before)
 
 	# Nicht aus der Karte fliegen.
-	var limit := World.SIZE / 2.0 - 4.0
+	var limit := rules.world.map.size / 2.0 - 4.0
 	position.x = clampf(position.x, -limit, limit)
 	position.z = clampf(position.z, -limit, limit)
 	if position.y > MAX_HEIGHT:

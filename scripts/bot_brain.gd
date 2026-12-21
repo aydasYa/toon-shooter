@@ -236,12 +236,14 @@ func _move_in_fight(delta: float, distance: float, wanted: float) -> void:
 ## Niemand zu sehen: zu einem Punkt laufen, oft in die Naehe eines Menschen.
 func _patrol(delta: float) -> void:
 	if not _has_goal or player.global_position.distance_to(_goal) < 2.0:
-		_goal = Vector3(randf_range(-30, 30), 0.0, randf_range(-30, 30))
+		var map := player.rules.world.map
+		var area := map.bot_area
+		_goal = Vector3(randf_range(-area.x, area.x), 0.0, randf_range(-area.y, area.y))
 		var humans := _enemies()
 		if not humans.is_empty() and randf() < 0.6:
 			var near: Vector3 = humans.pick_random().global_position
 			_goal = Vector3(near.x + randf_range(-12, 12), 0.0, near.z + randf_range(-12, 12))
-		var edge := World.SIZE / 2.0 - 4.0
+		var edge := map.size / 2.0 - 4.0
 		_goal = _goal.clamp(Vector3(-edge, 0, -edge), Vector3(edge, 0, edge))
 		_has_goal = true
 		_path_time = 0.0

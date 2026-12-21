@@ -8,6 +8,7 @@ const MAX_CLIENTS := 3    # 3 Gaeste + 1 Host = 4 Spieler.
 
 var player_name := "Player"
 var class_id := Classes.SOLDIER
+var map_id := World.VILLAGE   # Die Karte sucht der Host aus.
 var test_mode := false   # Nur fuer den automatischen Test (Ordner tests).
 
 

@@ -3,6 +3,7 @@ extends CharacterBody3D
 ## Eine Spielfigur. Die eigene Figur hoert auf Tastatur und Maus,
 ## die Figuren der anderen folgen nur den Daten aus dem Netzwerk.
 ## Uebungsgegner werden vom Server gesteuert.
+## Aussehen und Bewegungen: figure.gd. Schiessen und Nachladen: player_weapons.gd.
 
 # Diese Werte darfst du gefahrlos aendern und ausprobieren:
 const WALK_SPEED := 5.5
@@ -15,26 +16,40 @@ const NORMAL_FOV := 75.0
 const CAMERA_DISTANCE := 3.2
 const SHOULDER := Vector3(0.7, 0.2, 0.0)
 
-# In den Modellen kommen zuerst 6 Teile linkes Bein, dann 6 Teile rechtes Bein.
-const LEG_PARTS := 6
+# Ausdauer
+const MAX_STAMINA := 100.0
+const SPRINT_COST := 20.0      # pro Sekunde, reicht also fuer 5 Sekunden
+const JUMP_COST := 20.0        # pro Sprung
+const STAMINA_REGAIN := 25.0   # pro Sekunde
+const STAMINA_PAUSE := 0.8     # So lange nach der letzten Anstrengung erholt man sich noch nicht.
+const SPRINT_AGAIN := 25.0     # Ganz ausser Atem? Erst ab hier darf man wieder sprinten.
 
-# Diese drei Werte schickt Godot automatisch an alle (siehe Sync in player.tscn).
+# Diese Werte schickt Godot automatisch an alle (siehe Sync in player.tscn).
 var sync_position := Vector3.ZERO
 var sync_yaw := 0.0
 var sync_pitch := 0.0
+var sync_state := 0            # Vier Ja/Nein-Werte in einer Zahl, siehe _pack_state().
 
 var class_id := Classes.SOLDIER
 var team := Classes.BLUE
 var is_dummy := false
 var alive := true
-var vehicle: Helicopter   # Der Hubschrauber, in dem man gerade sitzt.
+var vehicle: Helicopter        # Der Hubschrauber, in dem man gerade sitzt.
+var stamina := MAX_STAMINA
+var aiming := false
+var sprinting := false
+var figure: Figure
+var arms: FirstPerson          # Arme und Waffe, die man nur in der Ich-Perspektive sieht.
+var weapons: PlayerWeapons
 
 var _first_person := false
-var _cooldown := 0.0
-var _walk_time := 0.0
+var _scoped := false           # Blick durch das Zielfernrohr
+var _exhausted := false
+var _rest_time := 0.0
+var _aim_blend := 0.0
+var _step_way := 0.0
+var _grounded := true
 var _dummy_time := 0.0
-var _legs: Array[Node3D] = []
-var _hand_gun: Node3D   # Waffe, die man nur in der Ich-Perspektive sieht.
 
 @onready var model: Node3D = $Model
 @onready var head: Node3D = $Head
@@ -46,9 +61,17 @@ var _hand_gun: Node3D   # Waffe, die man nur in der Ich-Perspektive sieht.
 
 
 func _ready() -> void:
-	_build_model()
+	figure = Figure.new()
+	model.add_child(figure)
+	figure.setup(class_id, team)
+	arms = FirstPerson.new()
+	camera.add_child(arms)
+	arms.setup(Classes.LIST[class_id].weapon, figure.sleeve_material, figure.glove_material)
+	weapons = PlayerWeapons.new()
+	weapons.name = "Weapons"   # Fester Name, damit das Netzwerk ihn findet.
+	add_child(weapons)
 	arm.add_excluded_object(get_rid())
-	if _is_mine():
+	if is_mine():
 		camera.make_current()
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	_apply_camera_mode()
@@ -58,28 +81,40 @@ func eye_position() -> Vector3:
 	return head.global_position
 
 
+## Hier verlaesst das Geschoss sichtbar die Waffe.
+func muzzle_position() -> Vector3:
+	return arms.muzzle_position() if arms.is_visible_in_tree() else figure.muzzle_position()
+
+
 ## Ist das die Figur, die an DIESEM PC gespielt wird?
-func _is_mine() -> bool:
+func is_mine() -> bool:
 	return is_multiplayer_authority() and not is_dummy
 
 
 # --- Eingabe ---
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not _is_mine() or not _has_control():
+	if not is_mine() or not _has_control():
 		return
 	if event.is_action_pressed("use"):
 		_enter_or_exit()
 	if vehicle:
 		return
 	if event is InputEventMouseMotion:
-		# Beim Zielen dreht die Maus langsamer, sonst waere der Zoom unspielbar.
-		var speed := MOUSE_SPEED * Settings.mouse_sensitivity * camera.fov / NORMAL_FOV
-		rotation.y -= event.relative.x * speed
-		head.rotation.x = clampf(head.rotation.x - event.relative.y * speed, -1.4, 1.4)
+		look(event.relative)
 	elif event.is_action_pressed("camera"):
 		_first_person = not _first_person
 		_apply_camera_mode()
+	elif alive:
+		weapons.handle_event(event)
+
+
+func look(mouse: Vector2) -> void:
+	# Beim Zielen dreht die Maus langsamer, sonst waere der Zoom unspielbar.
+	var speed := MOUSE_SPEED * Settings.mouse_sensitivity * camera.fov / NORMAL_FOV
+	rotation.y -= mouse.x * speed
+	var up_down := mouse.y * speed * (1.0 if Settings.invert_foot else -1.0)
+	head.rotation.x = clampf(head.rotation.x + up_down, -1.4, 1.4)
 
 
 func _has_control() -> bool:
@@ -88,24 +123,29 @@ func _has_control() -> bool:
 
 func _physics_process(delta: float) -> void:
 	_check_vehicle()
-	if _is_mine():
-		_update_hint()
 	if vehicle:
+		aiming = false
 		position = vehicle.global_position
-		if _is_mine():
+		if is_mine():
 			sync_position = position
-		return
-	if not is_multiplayer_authority():
+			_recover(delta)
+	elif not is_multiplayer_authority():
 		_follow_network(delta)
 	elif alive:
 		if is_dummy:
 			_walk_dummy(delta)
 		else:
 			_control_self(delta)
+		_grounded = is_on_floor()
 		sync_position = position
 		sync_yaw = rotation.y
 		sync_pitch = head.rotation.x
-	_animate_legs(delta)
+		sync_state = _pack_state()
+	else:
+		aiming = false
+	_animate(delta)
+	if is_mine():
+		_update_ui()
 
 
 # --- Hubschrauber ---
@@ -136,7 +176,7 @@ func _check_vehicle() -> void:
 	if old:
 		teleport(old.exit_position())
 		rotation.y = old.rotation.y
-	if _is_mine():
+	if is_mine():
 		if vehicle:
 			vehicle.use_camera()
 		else:
@@ -144,16 +184,25 @@ func _check_vehicle() -> void:
 	_refresh()
 
 
-func _update_hint() -> void:
+func _update_ui() -> void:
+	var scoped := aiming and weapons.gun_kind() == "sniper" and not weapons.knife_out \
+			and weapons.reload_progress() < 0.0
+	if scoped != _scoped:
+		_scoped = scoped
+		_apply_camera_mode()
+	var through_sight := arms.visible and not weapons.knife_out and _aim_blend > 0.8
+	ui.show_aim(_scoped, not _scoped and not through_sight)
 	ui.show_heli(vehicle)
+	ui.show_weapon(null if vehicle or not alive else weapons)
+	ui.show_stamina(stamina / MAX_STAMINA, _exhausted)
 	if vehicle:
-		ui.show_hint("Space: up   Shift: down   Left mouse: gun   F: rocket   Right mouse: zoom   V: cockpit   E: exit")
+		ui.show_hint("Space: up   Shift: down   Left mouse: fire   Q: minigun / rockets   Right mouse: zoom   V: cockpit   E: exit")
 	elif not alive:
 		ui.show_hint("You are out! Back in a moment ...")
 	elif _heli_nearby():
 		ui.show_hint("E: Fly helicopter")
 	else:
-		ui.show_hint("")
+		ui.show_hint("Shift: sprint   Space: jump   Right mouse: aim   R: reload   Q: gun / knife   V: view")
 
 
 # --- Laufen und schiessen ---
@@ -163,21 +212,37 @@ func _control_self(delta: float) -> void:
 	var control := _has_control()
 	if control:
 		stick = Input.get_vector("left", "right", "forward", "back")
-	var aiming := control and Input.is_action_pressed("aim")
-	var sprinting := Input.is_action_pressed("sprint") and not aiming
-	var speed := SPRINT_SPEED if sprinting else WALK_SPEED
-	_walk(stick, speed, delta)
-	if control and is_on_floor() and Input.is_action_just_pressed("jump"):
+	aiming = control and Input.is_action_pressed("aim")
+	sprinting = control and Input.is_action_pressed("sprint") and not aiming \
+			and stick != Vector2.ZERO and not _exhausted
+	if sprinting:
+		_use_stamina(SPRINT_COST * delta)
+	else:
+		_recover(delta)
+	_walk(stick, SPRINT_SPEED if sprinting else WALK_SPEED, delta)
+	if control and is_on_floor() and Input.is_action_just_pressed("jump") and stamina >= JUMP_COST:
 		velocity.y = JUMP_SPEED
+		_use_stamina(JUMP_COST)
 
-	var data := Classes.LIST[class_id]
-	var fov: float = data.zoom_fov if aiming else NORMAL_FOV
+	var fov: float = weapons.current_data().zoom_fov if aiming else NORMAL_FOV
 	camera.fov = lerpf(camera.fov, fov, 1.0 - exp(-15.0 * delta))
+	if control:
+		weapons.control(delta, camera, arm)
 
-	_cooldown -= delta
-	if control and Input.is_action_pressed("shoot") and _cooldown <= 0.0:
-		_cooldown = data.gap
-		rules.request_shot.rpc_id(1, Rules.aim_point(camera, arm, self))
+
+func _use_stamina(amount: float) -> void:
+	stamina = maxf(0.0, stamina - amount)
+	_rest_time = 0.0
+	if stamina == 0.0:
+		_exhausted = true
+
+
+func _recover(delta: float) -> void:
+	_rest_time += delta
+	if _rest_time >= STAMINA_PAUSE:
+		stamina = minf(MAX_STAMINA, stamina + STAMINA_REGAIN * delta)
+	if stamina >= SPRINT_AGAIN:
+		_exhausted = false
 
 
 ## Uebungsgegner laufen einfach im Kreis und schiessen nicht zurueck.
@@ -206,11 +271,24 @@ func _follow_network(delta: float) -> void:
 	position = position.lerp(sync_position, weight)
 	rotation.y = lerp_angle(rotation.y, sync_yaw, weight)
 	head.rotation.x = lerp_angle(head.rotation.x, sync_pitch, weight)
+	aiming = sync_state & 1
+	sprinting = sync_state & 2
+	_grounded = sync_state & 4
+	weapons.knife_out = sync_state & 8
+
+
+## Spart Netzwerk: vier Ja/Nein-Werte stecken in den Bits einer einzigen Zahl.
+func _pack_state() -> int:
+	return int(aiming) | int(sprinting) << 1 | int(_grounded) << 2 | int(weapons.knife_out) << 3
 
 
 # --- Wird vom Server ausgeloest (siehe rules.gd) ---
 
 func set_alive(value: bool) -> void:
+	if value and not alive:
+		weapons.reset()
+		stamina = MAX_STAMINA
+		_exhausted = false
 	alive = value
 	_refresh()
 
@@ -226,92 +304,42 @@ func teleport(pos: Vector3) -> void:
 	velocity = Vector3.ZERO
 
 
-## Leuchtspur vom Lauf bis zum Einschlag, nur fuers Auge.
-func show_shot(end: Vector3) -> void:
-	var start: Vector3 = model.global_transform * Classes.LIST[class_id].muzzle
-	if vehicle:
-		start = vehicle.muzzle_position()
-	elif _hand_gun.is_visible_in_tree():
-		start = _hand_gun.global_transform * Vector3(0.0, 0.0, -0.55)
-	var length := start.distance_to(end)
-	if length < 0.1:
-		return
-	var mesh := BoxMesh.new()
-	mesh.size = Vector3(0.04, 0.04, length)
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_color = Color("ffe37a")
-	var trail := MeshInstance3D.new()
-	trail.mesh = mesh
-	trail.material_override = mat
-	get_tree().current_scene.add_child(trail)
-	var up := Vector3.RIGHT if absf(start.direction_to(end).y) > 0.99 else Vector3.UP
-	trail.look_at_from_position((start + end) / 2.0, end, up)
-	Toon.sphere(trail, 0.12, Vector3(0.0, 0.0, -length / 2.0), Color("ff9d2e"), 0.0)
-	get_tree().create_timer(0.06).timeout.connect(trail.queue_free)
-
-
 # --- Aussehen ---
 
 func _apply_camera_mode() -> void:
-	var own_first_person := _is_mine() and _first_person
-	arm.spring_length = 0.0 if own_first_person else CAMERA_DISTANCE
-	arm.position = Vector3.ZERO if own_first_person else SHOULDER
-	model.visible = alive and vehicle == null and not own_first_person
-	_hand_gun.visible = alive and vehicle == null and own_first_person
+	var inside := is_mine() and (_first_person or _scoped)
+	var shown := alive and vehicle == null
+	arm.spring_length = 0.0 if inside else CAMERA_DISTANCE
+	arm.position = Vector3.ZERO if inside else SHOULDER
+	model.visible = shown and not inside
+	arms.visible = shown and inside and not _scoped
 
 
-func _build_model() -> void:
-	var figure := Classes.load_model(class_id, team)
-	model.add_child(figure)
-	# Die Modelle schauen nach +Z, in Godot ist vorne aber -Z.
-	figure.rotation.y = PI
-	# Je nach Import steckt die Figur noch in einem Extra-Knoten.
-	var body: Node3D = figure
-	while body.get_child_count() == 1:
-		body = body.get_child(0)
-
-	var parts := body.get_children()
-	if parts.size() > LEG_PARTS * 2:
-		_legs.append(_make_leg(body, parts.slice(0, LEG_PARTS)))
-		_legs.append(_make_leg(body, parts.slice(LEG_PARTS, LEG_PARTS * 2)))
-		if class_id == Classes.SNIPER:
-			# Das Gewehr steht im Modell aufrecht daneben. Hier zeigt es nach vorn.
-			var rifle: Node3D = parts[-1]
-			rifle.transform = Transform3D(
-					Basis(Vector3.LEFT, Vector3.BACK, Vector3.UP), Vector3(-0.2, 1.1, -0.35))
-	_hand_gun = _build_gun(camera, Vector3(0.28, -0.25, -0.6))
-
-
-## Haengt alle Teile eines Beins an einen Drehpunkt in der Huefte,
-## damit es beim Laufen schwingen kann.
-func _make_leg(body: Node3D, parts: Array) -> Node3D:
-	var hip := Node3D.new()
-	hip.position = Vector3(0.0, 0.8, 0.0)
-	body.add_child(hip)
-	for part: Node3D in parts:
-		var place := part.transform
-		body.remove_child(part)
-		hip.add_child(part)
-		part.transform = hip.transform.affine_inverse() * place
-	return hip
-
-
-func _build_gun(parent: Node3D, pos: Vector3) -> Node3D:
-	var gun := Node3D.new()
-	gun.position = pos
-	parent.add_child(gun)
-	Toon.box(gun, Vector3(0.09, 0.14, 0.6), Vector3.ZERO, Color("50565f"), 0.012)
-	Toon.box(gun, Vector3(0.05, 0.05, 0.3), Vector3(0.0, 0.02, -0.42), Color("2d3138"), 0.012)
-	Toon.box(gun, Vector3(0.07, 0.2, 0.1), Vector3(0.0, -0.15, -0.05), Color("8a5a33"), 0.012)
-	return gun
-
-
-func _animate_legs(delta: float) -> void:
-	if _legs.is_empty():
+func _animate(delta: float) -> void:
+	if not alive or vehicle:
 		return
-	var speed := Vector2(velocity.x, velocity.z).length()
-	_walk_time += speed * delta * 2.0
-	var swing := sin(_walk_time) * clampf(speed / WALK_SPEED, 0.0, 1.0) * 0.6
-	_legs[0].rotation.x = swing
-	_legs[1].rotation.x = -swing
+	# Beim Schiessen nimmt er die Waffe hoch und schaut durchs Visier, auch ohne rechte Maustaste.
+	var gun_up := aiming or weapons.raised > 0.0
+	var flat := Vector3(velocity.x, 0.0, velocity.z)
+	figure.local_velocity = flat * basis
+	figure.grounded = _grounded
+	figure.sprinting = sprinting
+	figure.aiming = gun_up
+	figure.pitch = head.rotation.x
+	figure.knife_out = weapons.knife_out
+	figure.reload = weapons.reload_progress()
+	figure.throwing = weapons.throw_progress()
+	figure.animate(delta)
+
+	if is_mine():
+		# Ein Zielfernrohr dicht vor dem Auge wuerde alles verdecken, dafuer gibt es _scoped.
+		var near_eye := gun_up and weapons.gun_kind() != "sniper" and weapons.reload_progress() < 0.0
+		_aim_blend = move_toward(_aim_blend, 1.0 if near_eye else 0.0, delta * 7.0)
+		arms.animate(delta, flat.length(), _aim_blend, weapons.kick,
+				weapons.knife_out, weapons.reload_progress(), weapons.throw_progress())
+
+	if _grounded and not is_dummy:
+		_step_way += flat.length() * delta
+		if _step_way > 2.3:
+			_step_way = 0.0
+			Sfx.play_at("step", global_position, -14.0)

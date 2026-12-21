@@ -32,6 +32,18 @@ static func sphere(parent: Node, radius: float, pos: Vector3, color: Color, outl
 	return _add_mesh(parent, mesh, pos, material(color, false, outline))
 
 
+## Rohr, das nach vorn (-Z) zeigt, zum Beispiel ein Gewehrlauf.
+static func tube(parent: Node, radius: float, length: float, pos: Vector3, color: Color, outline := 0.03) -> MeshInstance3D:
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = radius
+	mesh.bottom_radius = radius
+	mesh.height = length
+	mesh.radial_segments = 20
+	var instance := _add_mesh(parent, mesh, pos, material(color, false, outline))
+	instance.rotation.x = PI / 2.0
+	return instance
+
+
 ## Fester Quader: sichtbar UND mit Kollision (Boden, Waende, Kisten).
 static func solid_box(parent: Node, size: Vector3, pos: Vector3, color: Color, outline := 0.04) -> StaticBody3D:
 	var body := StaticBody3D.new()

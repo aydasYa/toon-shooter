@@ -15,15 +15,17 @@ Mitspieler geben die IP-Adresse des Hosts ein und klicken auf **Join game** (UDP
 | Taste | Zu Fuß | Im Hubschrauber |
 | --- | --- | --- |
 | W, A, S, D | laufen | fliegen |
-| Leertaste | springen | steigen |
-| Umschalt links | rennen | sinken |
-| Linke Maustaste | schießen | Bordwaffe |
+| Leertaste | springen (kostet Ausdauer) | steigen |
+| Umschalt links | sprinten (kostet Ausdauer) | sinken |
+| Linke Maustaste | schießen oder Messer werfen | gewählte Waffe |
 | Rechte Maustaste | zielen | Zoom |
-| F | | Rakete |
+| R | nachladen (18 Schuss) | |
+| Q (oder 1 und 2) | Waffe / Wurfmesser | Minigun / Raketen |
 | V | Perspektive wechseln | Cockpit |
 | E | einsteigen | aussteigen |
 | Esc | Pause und Einstellungen | Pause und Einstellungen |
 
+Maus hoch/runter ist umgekehrt. Das lässt sich im Pause-Menü ausschalten.
 ## Ordner
 
 - `scripts`: der Code, `scenes`: die Szenen, `models`: die Figuren, `shaders`: der Comic-Look

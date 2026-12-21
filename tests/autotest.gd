@@ -3,12 +3,13 @@ extends Node
 ## Start: tests/run_test.ps1 (startet alle vier Fenster)
 
 var role := "host"
-var part := "ground"   # "ground", "heli" oder "weapons". Alle Teile laufen gleichzeitig.
+var part := "ground"   # "ground", "heli", "weapons" oder "human". Alle Teile laufen gleichzeitig.
 var shots := ""
 var failed := 0
 var main: Node3D
 var rules: Rules
 var ui: GameUI
+var _held := {}
 
 
 func _ready() -> void:
@@ -20,11 +21,13 @@ func _ready() -> void:
 		elif arg.begins_with("--shots="):
 			shots = arg.trim_prefix("--shots=")
 	Net.test_mode = true
-	Net.port = { "ground": 7801, "heli": 7802, "weapons": 7803 }[part]   # Eigene Ports, stoert kein echtes Spiel.
+	Net.port = { "ground": 7801, "heli": 7802, "weapons": 7803, "human": 7804, "sniper": 7805 }[part]   # Eigene Ports, stoert kein echtes Spiel.
 	Settings.mouse_sensitivity = 1.0
 	Settings.heli_sensitivity = 1.0
 	Net.player_name = role
 	Net.class_id = Classes.SOLDIER if role == "host" else Classes.GUNNER
+	if part == "sniper":
+		Net.class_id = Classes.SNIPER
 	main = load("res://scenes/main.tscn").instantiate()
 	add_child(main)
 	rules = main.get_node("Rules")
@@ -36,6 +39,25 @@ func _ready() -> void:
 	await call("_%s_%s" % [role, part])
 	print("[%s %s] FINISHED failed=%d" % [part, role, failed])
 	get_tree().quit(1 if failed else 0)
+
+
+## Taste gedrueckt halten. Godot laesst Tasten los, wenn das Fenster den Fokus verliert.
+## Bei vielen Testfenstern passiert das staendig, darum druecken wir sie dann neu.
+func hold(action: String) -> void:
+	_held[action] = true
+	Input.action_press(action)
+
+
+func let_go(action: String) -> void:
+	_held.erase(action)
+	Input.action_release(action)
+
+
+func _physics_process(_delta: float) -> void:
+	for action: String in _held:
+		if not Input.is_action_pressed(action):
+			print("[%s %s] window lost focus, pressing %s again" % [part, role, action])
+			Input.action_press(action)
 
 
 func check(what: String, ok: bool) -> void:
@@ -85,11 +107,11 @@ func aim_at(target: Vector3) -> void:
 
 ## Haelt die Schuss-Taste, bis das Ziel raus ist.
 func shoot_until_out(target_id: int, seconds: float) -> bool:
-	Input.action_press("shoot")
+	hold("shoot")
 	var end := Time.get_ticks_msec() + seconds * 1000.0
 	while Time.get_ticks_msec() < end and rules.stats[target_id].hp > 0:
 		await aim_at(rules.get_player(target_id).global_position + Vector3.UP * 1.0)
-	Input.action_release("shoot")
+	let_go("shoot")
 	return rules.stats[target_id].hp <= 0
 
 
@@ -103,13 +125,13 @@ func _host_ground() -> void:
 	print("[host] figures: ", main.players.get_children().map(func(p: Node) -> String: return p.name))
 	check("own figure and 3 dummies exist", expected.all(
 			func(id: int) -> bool: return rules.get_player(id) != null))
-	check("legs found", me()._legs.size() == 2)
+	check("legs found", me().figure._legs.size() == 2)
 
 	# Laufen mit echter Taste.
 	var start := me().position
-	Input.action_press("forward")
+	hold("forward")
 	await wait(0.6)
-	Input.action_release("forward")
+	let_go("forward")
 	check("walking moves the figure", start.distance_to(me().position) > 1.5)
 	check("standing on the ground", me().is_on_floor())
 
@@ -131,7 +153,7 @@ func _host_ground() -> void:
 	me()._apply_camera_mode()
 	await wait(0.2)
 	await aim_at(sniper.position + Vector3.UP)
-	check("own figure hidden in first person", not me().model.visible and me()._hand_gun.visible)
+	check("own figure hidden in first person", not me().model.visible and me().arms.visible)
 	await photo("5_first_person_sniper")
 	me()._first_person = false
 	me()._apply_camera_mode()
@@ -219,15 +241,15 @@ func _client_heli() -> void:
 	await wait(0.5)
 	me()._enter_or_exit()
 	check("entered helicopter", await wait_for(func() -> bool: return heli.pilot == id, 3.0))
-	Input.action_press("jump")
+	hold("jump")
 	await wait(1.8)
-	Input.action_release("jump")
+	let_go("jump")
 	check("helicopter climbs", heli.position.y > 8.0)
 	var start := heli.position
-	Input.action_press("forward")
+	hold("forward")
 	await wait(1.0)
 	await photo("3_flying")
-	Input.action_release("forward")
+	let_go("forward")
 	check("helicopter flies forward", start.distance_to(heli.position) > 8.0)
 	await wait(3.0)
 	var hover := heli.position
@@ -247,7 +269,7 @@ func _client_heli() -> void:
 	var target := rules.get_player(-3)
 	heli.position = _free_firing_spot(heli, target)
 	heli.velocity = Vector3.ZERO
-	Input.action_press("shoot")
+	hold("shoot")
 	var photographed := false
 	var end := Time.get_ticks_msec() + 8000
 	while Time.get_ticks_msec() < end and rules.stats[id].points == points:
@@ -258,15 +280,15 @@ func _client_heli() -> void:
 		if not photographed and rules.stats[-3].hp < Classes.LIST[Classes.GUNNER].hp:
 			photographed = true
 			await photo("4_heli_gun")
-	Input.action_release("shoot")
+	let_go("shoot")
 	print("[heli client] dummy at %s hp %d, heli at %s" % [
 		target.position, rules.stats[-3].hp, heli.position])
 	await photo("4b_after_gun")
 	check("dummy eliminated from the helicopter", rules.stats[id].points == points + 1)
 	var height := heli.position.y
-	Input.action_press("down")
+	hold("down")
 	await wait(0.8)
-	Input.action_release("down")
+	let_go("down")
 	check("shift makes it sink", heli.position.y < height - 1.0)
 	var shift := InputMap.action_get_events("down")[0] as InputEventKey
 	check("sink key is shift", shift.physical_keycode == KEY_SHIFT)
@@ -293,7 +315,7 @@ func _host_weapons() -> void:
 	main._on_host()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	check("client joined", await wait_for(func() -> bool: return human_ids().size() == 2, 20.0))
-	check("rocket is visible at host", await wait_for(func() -> bool: return rules._rockets.size() > 0, 15.0))
+	check("rocket is visible at host", await wait_for(func() -> bool: return rules._rockets.size() > 0, 25.0))
 	check("client leaves cleanly", await wait_for(func() -> bool: return human_ids().size() == 1, 25.0))
 	await wait(0.5)
 	check("no rockets left behind", rules._rockets.is_empty())
@@ -320,17 +342,17 @@ func _client_weapons() -> void:
 	await wait(0.3)
 	check("cockpit visible, hull hidden", heli._cockpit.visible and not heli._body.visible)
 	await photo("1_cockpit")
-	Input.action_press("aim")
+	hold("aim")
 	await wait(0.6)
 	check("zoom narrows the view", heli._camera.fov < 32.0)
 	await photo("2_zoom")
-	Input.action_release("aim")
+	let_go("aim")
 	await wait(0.6)
 	check("zoom goes back", heli._camera.fov > 70.0)
 
 	# Ueberhitzung: Dauerfeuer in die Luft
 	await aim_heli(heli, Vector3(0, 30, -60))
-	Input.action_press("shoot")
+	hold("shoot")
 	var began := Time.get_ticks_msec()
 	check("gun overheats", await wait_for(func() -> bool: return weapons.overheated, 6.0))
 	print("[weapons client] overheated after %.1f s" % ((Time.get_ticks_msec() - began) / 1000.0))
@@ -338,7 +360,7 @@ func _client_weapons() -> void:
 	await wait(0.4)
 	check("no shooting while overheated", weapons.heat < heat)
 	await photo("3_overheated")
-	Input.action_release("shoot")
+	let_go("shoot")
 	check("gun cools down", await wait_for(func() -> bool: return not weapons.overheated, 5.0))
 
 	# Raketen, von aussen gesehen
@@ -350,7 +372,10 @@ func _client_weapons() -> void:
 	var points: int = rules.stats[id].points
 	var before := weapons.rockets
 	var photographed := false
-	Input.action_press("rocket")
+	weapons.select_rockets(true)
+	check("switching takes a moment", weapons._cooldown > 0.3)
+	var heat_before := weapons.heat
+	hold("shoot")
 	var end := Time.get_ticks_msec() + 9000
 	while Time.get_ticks_msec() < end and rules.stats[id].points == points:
 		await aim_heli(heli, target.global_position + Vector3.UP * 0.6)
@@ -360,7 +385,8 @@ func _client_weapons() -> void:
 	print("[weapons client] dummy at %s hp %d, heli at %s" % [
 		target.position, rules.stats[-3].hp, heli.position])
 	await photo("5_explosion")
-	Input.action_release("rocket")
+	let_go("shoot")
+	check("minigun stays silent with rockets selected", weapons.heat <= heat_before)
 	check("rockets are used up", weapons.rockets < before)
 	check("dummy eliminated by rocket", rules.stats[id].points > points)
 	await wait(0.5)   # Die letzte Rakete ist vielleicht noch unterwegs zum Server.
@@ -370,3 +396,178 @@ func _client_weapons() -> void:
 	check("left helicopter", await wait_for(func() -> bool: return heli.pilot == 0, 3.0))
 	await wait(0.3)
 	check("hull visible and panel gone", heli._body.visible and not ui._heli_panel.visible)
+
+
+## Alles rund um die Figur, ohne Client: Ausdauer, Nachladen, Messer, Flugkurve, Bilder.
+func _host_human() -> void:
+	main._on_host()
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	await wait(0.4)
+	await _photo_poses()
+	var player := me()
+	var weapons := player.weapons
+	player.teleport(Vector3(0, 0.1, 40))
+	player.rotation.y = 0.0
+
+	# Sprinten und springen kosten Ausdauer.
+	hold("forward")
+	hold("sprint")
+	await wait(0.8)
+	check("sprinting costs stamina", player.stamina < 90.0 and player.sprinting)
+	await photo("2_sprint")
+	var before := player.stamina
+	hold("jump")
+	await wait(0.25)
+	let_go("jump")
+	check("jumping costs stamina", player.stamina < before - 15.0 and player.position.y > 0.5)
+	await photo("3_jump")
+	check("out of breath after a long sprint", await wait_for(func() -> bool: return player._exhausted, 6.0))
+	await wait(0.1)
+	check("no sprint without stamina", not player.sprinting)
+	let_go("sprint")
+	let_go("forward")
+	check("stamina comes back", await wait_for(func() -> bool: return player.stamina > 60.0, 5.0))
+
+	# Maus hoch/runter umgekehrt
+	player.head.rotation.x = 0.0
+	Settings.invert_foot = true
+	player.look(Vector2(0, 50))
+	var inverted := player.head.rotation.x
+	player.head.rotation.x = 0.0
+	Settings.invert_foot = false
+	player.look(Vector2(0, 50))
+	check("mouse up/down can be inverted", inverted > 0.05 and player.head.rotation.x < -0.05)
+	player.head.rotation.x = 0.0
+
+	# Magazin leer schiessen, dann laedt er von selbst nach.
+	player.teleport(Vector3(0, 0.1, 40))
+	hold("shoot")
+	await wait(0.6)
+	check("figure raises the gun while shooting", player.figure._aim > 0.9)
+	await photo("4_shooting")
+	player._first_person = true
+	player._apply_camera_mode()
+	await wait(0.4)
+	await photo("5_first_person_sight")
+	check("magazine runs empty", await wait_for(func() -> bool: return weapons.ammo == 0, 5.0))
+	let_go("shoot")
+	await wait(0.6)
+	check("reloading starts by itself", weapons.reload_progress() > 0.0)
+	await photo("6_reload")
+	check("18 shots again", await wait_for(func() -> bool: return weapons.ammo == 18, 3.0))
+	check("server counts 18 too", weapons._server_ammo == 18)
+
+	# Wurfmesser
+	weapons.select_knife(true)
+	await wait(0.5)
+	await photo("7_knife_first_person")
+	player._first_person = false
+	player._apply_camera_mode()
+	player.head.rotation.x = 0.2
+	hold("shoot")
+	var knife: Projectile = null
+	var end := Time.get_ticks_msec() + 2000
+	while knife == null and Time.get_ticks_msec() < end:
+		await get_tree().physics_frame
+		for node in main.get_node("World").get_children():
+			if node is Projectile:
+				knife = node
+	let_go("shoot")
+	check("knife flies", knife != null)
+	var rising := knife.velocity.y
+	await wait(0.4)
+	await photo("8_knife_flight")
+	check("knife flies in a curve", is_instance_valid(knife) and knife.velocity.y < rising - 4.0)
+	player.head.rotation.x = 0.0
+
+	var dummy := rules.get_player(-1)
+	var points: int = rules.stats[1].points
+	player.teleport(dummy.position + Vector3(0, 0.1, 4))
+	await wait(0.2)
+	check("dummy eliminated with knives", await shoot_until_out(-1, 8.0))
+	print("[human] points before %d, now %d" % [points, rules.stats[1].points])
+	check("point for the knife", rules.stats[1].points > points)
+
+	# Bullet Drop: dieselbe Rechnung wie im Spiel, nur in freier Luft.
+	rules.launch("rifle", 1, Vector3(0, 40, 70), Vector3.FORWARD)
+	var bullet: Projectile = main.get_node("World").get_child(-1)
+	await wait(0.5)
+	check("bullets drop", is_instance_valid(bullet) and bullet.position.y < 39.5)
+	if is_instance_valid(bullet):
+		print("[human] bullet dropped %.2f m after %.0f m" % [40.0 - bullet.position.y, 70.0 - bullet.position.z])
+
+
+## Zielfernrohr, dazu das Maschinengewehr aus der Ich-Perspektive.
+func _host_sniper() -> void:
+	main._on_host()
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	await wait(0.4)
+	var player := me()
+	player.teleport(Vector3(0, 0.1, 40))
+	player.rotation.y = 0.0
+	hold("aim")
+	await wait(0.6)
+	check("scope is visible while aiming", ui._scope.visible and not ui._crosshair.visible)
+	check("scope zooms in", player.camera.fov < 22.0)
+	await photo("1_scope")
+	hold("shoot")
+	await wait(0.1)
+	let_go("shoot")
+	check("sniper shot used one round", player.weapons.ammo == 17)
+	let_go("aim")
+	await wait(0.5)
+	check("scope is gone after aiming", not ui._scope.visible and player.model.visible)
+	player._first_person = true
+	player._apply_camera_mode()
+	await wait(1.0)
+	await photo("2_first_person")
+	player.arms.hide()
+	var arms := FirstPerson.new()
+	player.camera.add_child(arms)
+	arms.setup("mg", player.figure.sleeve_material, player.figure.glove_material)
+	arms.animate(0.0, 0.0, 0.0, 0.0, false, -1.0, -1.0)
+	await photo("3_mg_hip")
+	arms.animate(0.0, 0.0, 1.0, 0.0, false, -1.0, -1.0)
+	await photo("4_mg_sight")
+
+
+## Stellt alle drei Klassen in allen Posen nebeneinander auf und fotografiert sie.
+func _photo_poses() -> void:
+	var stage := Node3D.new()
+	stage.position = Vector3(0, 60, 0)
+	main.add_child(stage)
+	var camera := Camera3D.new()
+	stage.add_child(camera)
+	camera.fov = 35.0
+	var old := me().camera
+	for class_id in 3:
+		var figures: Array[Figure] = []
+		for i in 7:
+			var figure := Figure.new()
+			stage.add_child(figure)
+			figure.setup(class_id, i % 2)
+			figure.position.x = (i - 3) * 1.75
+			figure.rotation.y = -PI * 0.7   # Schraeg zur Kamera gedreht.
+			figures.append(figure)
+		figures[1].local_velocity = Vector3(0, 0, -5.5)
+		figures[2].local_velocity = Vector3(0, 0, -8.5)
+		figures[2].sprinting = true
+		figures[3].grounded = false
+		figures[4].aiming = true
+		figures[5].reload = 0.42
+		figures[6].knife_out = true
+		figures[6].throwing = 0.3
+		for i in 40:
+			for figure in figures:
+				figure.animate(1.0 / 60.0)
+		camera.position = Vector3(0, 1.4, 12.5)
+		camera.rotation = Vector3(-0.03, 0, 0)
+		camera.make_current()
+		ui.hide()
+		await wait(0.1)
+		await photo("1_poses_%d" % class_id)
+		for figure in figures:
+			figure.queue_free()
+	ui.show()
+	old.make_current()
+	stage.queue_free()

@@ -13,14 +13,12 @@ const HEAD_FACTOR := 2
 const SHOT_RANGE := 150.0
 const RESPAWN_SECONDS := 3.0
 const ROCKET_RADIUS := 5.0
-const ROCKET_MAX_DAMAGE := 110.0   # in der Mitte der Explosion
-const ROCKET_MIN_DAMAGE := 25.0    # am Rand
+const ROCKET_MIN_DAMAGE := 25.0    # am Rand der Explosion, in der Mitte zaehlt weapons.gd
 const DUMMY_COUNT := 3   # Uebungsgegner, damit man auch allein testen kann.
 
 ## Pro Spieler-Nummer: { name, class_id, team, hp, points, outs }
 ## Uebungsgegner haben negative Nummern: -1, -2, -3.
 var stats := {}
-var _last_shot := {}
 var _rockets := {}
 var _next_rocket := 1
 
@@ -71,7 +69,6 @@ func _add(id: int, player_name: String, class_id: int, team: int) -> void:
 
 func remove_player(id: int) -> void:
 	stats.erase(id)
-	_last_shot.erase(id)
 	for heli: Helicopter in get_tree().get_nodes_in_group("helicopters"):
 		heli.pilot_left(id)
 	var player := get_player(id)
@@ -104,49 +101,59 @@ static func aim_point(camera: Camera3D, arm: SpringArm3D, own_body: CollisionObj
 	return hit.position if hit else to
 
 
-## Ein Client bittet: "Ich habe auf diesen Punkt geschossen."
-@rpc("any_peer", "call_local", "reliable")
-func request_shot(target: Vector3) -> void:
-	if not multiplayer.is_server():
-		return
-	var id := multiplayer.get_remote_sender_id()
-	var shooter := get_player(id)
-	if shooter == null or not stats.has(id) or stats[id].hp <= 0 or not target.is_finite():
-		return
-	# Zu Fuss schiesst man mit der eigenen Waffe, im Hubschrauber mit der Bordwaffe.
-	var weapon: Dictionary = Classes.LIST[stats[id].class_id]
-	var from := shooter.eye_position()
-	var own_bodies: Array[RID] = [shooter.get_rid()]
-	var heli := Helicopter.piloted_by(get_tree(), id)
-	if heli:
-		weapon = HeliWeapons.GUN
-		from = heli.muzzle_position()
-		own_bodies.append(heli.get_rid())
-	# Schneller als die eigene Waffe darf niemand schiessen, auch kein Schummler.
-	# 20 % Spielraum, weil Nachrichten im Netz mal schneller, mal langsamer ankommen.
-	var min_gap := int(weapon.gap * 800.0)
-	var now := Time.get_ticks_msec()
-	if now - int(_last_shot.get(id, -10000)) < min_gap:
-		return
-	if heli and not heli.weapons.server_may_fire():
-		return   # Die Bordwaffe ist ueberhitzt.
-	_last_shot[id] = now
-
-	# Der Server rechnet den Schuss selbst nach und glaubt dem Client keinen Treffer.
-	var direction := from.direction_to(target)
+## Nur Server: Kugel, Messer oder Rakete losschicken.
+func launch(kind: String, shooter_id: int, from: Vector3, direction: Vector3) -> void:
 	if direction.is_zero_approx():
 		return
-	var end := from + direction * SHOT_RANGE
-	var query := PhysicsRayQueryParameters3D.create(from, end)
-	query.exclude = own_bodies
-	var hit := shooter.get_world_3d().direct_space_state.intersect_ray(query)
-	if hit:
-		end = hit.position
-		if hit.collider is Player:
-			_hit_player(hit.collider, end, id, weapon.damage)
-		elif hit.collider is Helicopter:
-			_hit_heli(hit.collider, Helicopter.SHOT_DAMAGE, id)
-	_show_shot.rpc(id, end)
+	var rocket_id := 0
+	if kind == "rocket":
+		rocket_id = _next_rocket
+		_next_rocket += 1
+	_show_projectile.rpc(kind, shooter_id, from, direction, rocket_id)
+	var projectile := _create_projectile(kind, shooter_id, from, direction, rocket_id)
+	# Nur das Geschoss auf dem Server darf Schaden machen. Dem Client glauben wir keinen Treffer.
+	projectile.on_hit = _rocket_hit.bind(rocket_id) if kind == "rocket" else _bullet_hit
+
+
+@rpc("authority", "call_remote", "reliable")
+func _show_projectile(kind: String, shooter_id: int, from: Vector3, direction: Vector3, rocket_id: int) -> void:
+	_create_projectile(kind, shooter_id, from, direction, rocket_id)
+
+
+## Laeuft auf jedem PC: Geschoss, Knall und Bewegung des Schuetzen.
+func _create_projectile(kind: String, shooter_id: int, from: Vector3, direction: Vector3, rocket_id: int) -> Projectile:
+	var projectile := Projectile.new()
+	projectile.kind = kind
+	projectile.shooter_id = shooter_id
+	projectile.velocity = direction * Weapons.DATA[kind].speed
+	projectile.position = from
+	projectile.visual_start = from
+	var shooter := get_player(shooter_id)
+	if shooter:
+		projectile.ignore.append(shooter.get_rid())
+		if kind != "minigun" and kind != "rocket":
+			if not shooter.is_mine():
+				shooter.weapons.show_remote_shot(kind)
+			projectile.visual_start = shooter.muzzle_position()
+		elif kind == "minigun" and not shooter.is_mine():
+			Sfx.play_at("minigun", from)
+	var heli := Helicopter.piloted_by(get_tree(), shooter_id)
+	if heli:
+		projectile.ignore.append(heli.get_rid())
+	if kind == "rocket":
+		_rockets[rocket_id] = projectile
+		Sfx.play_at("rocket", from)
+	world.add_child(projectile)
+	return projectile
+
+
+## Nur Server.
+func _bullet_hit(projectile: Projectile, hit: Dictionary) -> void:
+	var data: Dictionary = Weapons.DATA[projectile.kind]
+	if hit.collider is Player:
+		_hit_player(hit.collider, hit.position, projectile.shooter_id, data.damage)
+	elif hit.collider is Helicopter:
+		_hit_heli(hit.collider, data.heli_damage, projectile.shooter_id)
 
 
 func _hit_player(victim: Player, point: Vector3, shooter_id: int, damage: int) -> void:
@@ -165,7 +172,7 @@ func _same_team(a: int, b: int) -> bool:
 func _damage_player(victim_id: int, damage: int, shooter_id: int) -> void:
 	if not stats.has(victim_id) or stats[victim_id].hp <= 0 or _same_team(victim_id, shooter_id):
 		return   # Mitspieler kann man nicht treffen.
-	_confirm_hit.rpc_id(shooter_id)
+	_confirm_hit_to(shooter_id)
 	if damage >= stats[victim_id].hp:
 		eliminate(victim_id, shooter_id)
 	else:
@@ -173,28 +180,27 @@ func _damage_player(victim_id: int, damage: int, shooter_id: int) -> void:
 		_send_stats.rpc(stats)
 
 
+## Der Schuetze koennte das Spiel verlassen haben, waehrend die Kugel noch flog.
+func _confirm_hit_to(id: int) -> void:
+	if stats.has(id):
+		_confirm_hit.rpc_id(id)
+
+
 func _hit_heli(heli: Helicopter, damage: int, shooter_id: int) -> void:
 	if not heli.intact or (heli.pilot != 0 and _same_team(heli.pilot, shooter_id)):
 		return
-	_confirm_hit.rpc_id(shooter_id)
+	_confirm_hit_to(shooter_id)
 	heli.take_damage(damage, shooter_id)
 
 
 # --- Raketen ---
 
-## Nur Server.
-func launch_rocket(shooter_id: int, from: Vector3, direction: Vector3, heli: Helicopter) -> void:
-	var rocket_id := _next_rocket
-	_next_rocket += 1
-	_show_rocket.rpc(rocket_id, shooter_id, from, direction)
-	var rocket: Rocket = _rockets[rocket_id]
-	rocket.ignore = [heli.get_rid()]
-	rocket.on_hit = _rocket_hit.bind(rocket_id, heli)
-
-
 ## Nur Server: Schaden fuer alle in der Naehe, in der Mitte am meisten.
-func _rocket_hit(rocket: Rocket, point: Vector3, rocket_id: int, own_heli: Helicopter) -> void:
+func _rocket_hit(rocket: Projectile, hit: Dictionary, rocket_id: int) -> void:
 	var shooter_id := rocket.shooter_id
+	var own_heli := Helicopter.piloted_by(get_tree(), shooter_id)
+	# Etwas vor der Wand explodieren, damit der Knall nicht in ihr steckt.
+	var point: Vector3 = hit.position - rocket.velocity.normalized() * 0.3
 	_end_rocket.rpc(rocket_id, point)
 	if not stats.has(shooter_id):
 		return   # Der Schuetze hat das Spiel verlassen.
@@ -203,11 +209,11 @@ func _rocket_hit(rocket: Rocket, point: Vector3, rocket_id: int, own_heli: Helic
 		var distance := point.distance_to(center)
 		if player.vehicle or distance > ROCKET_RADIUS or _wall_between(point, center):
 			continue
-		var damage := roundi(lerpf(ROCKET_MAX_DAMAGE, ROCKET_MIN_DAMAGE, distance / ROCKET_RADIUS))
+		var damage := roundi(lerpf(Weapons.DATA["rocket"].damage, ROCKET_MIN_DAMAGE, distance / ROCKET_RADIUS))
 		_damage_player(player.name.to_int(), damage, shooter_id)
 	for heli: Helicopter in get_tree().get_nodes_in_group("helicopters"):
 		if heli != own_heli and point.distance_to(heli.global_position + Vector3.UP) < ROCKET_RADIUS:
-			_hit_heli(heli, Helicopter.ROCKET_DAMAGE, shooter_id)
+			_hit_heli(heli, Weapons.DATA["rocket"].heli_damage, shooter_id)
 
 
 func _wall_between(from: Vector3, to: Vector3) -> bool:
@@ -217,18 +223,9 @@ func _wall_between(from: Vector3, to: Vector3) -> bool:
 
 
 @rpc("authority", "call_local", "reliable")
-func _show_rocket(rocket_id: int, shooter_id: int, from: Vector3, direction: Vector3) -> void:
-	var rocket := Rocket.new()
-	rocket.direction = direction
-	rocket.shooter_id = shooter_id
-	rocket.position = from
-	_rockets[rocket_id] = rocket
-	world.add_child(rocket)
-
-
-@rpc("authority", "call_local", "reliable")
 func _end_rocket(rocket_id: int, point: Vector3) -> void:
 	Toon.explosion(world, point, ROCKET_RADIUS * 0.7)
+	Sfx.play_at("explosion", point, 6.0)
 	var rocket: Variant = _rockets.get(rocket_id)
 	if is_instance_valid(rocket):
 		rocket.queue_free()
@@ -278,13 +275,6 @@ func _move_player(id: int, pos: Vector3) -> void:
 	var player := get_player(id)
 	if player:
 		player.teleport(pos)
-
-
-@rpc("authority", "call_local", "unreliable")
-func _show_shot(id: int, end: Vector3) -> void:
-	var player := get_player(id)
-	if player:
-		player.show_shot(end)
 
 
 @rpc("authority", "call_local", "reliable")

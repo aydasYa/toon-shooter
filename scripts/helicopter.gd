@@ -18,8 +18,6 @@ const MOUSE_SPEED := 0.0022
 const CRASH_SPEED := 13.0      # Ab diesem Tempo zerstoert ihn ein Aufprall.
 
 const MAX_HP := 200
-const SHOT_DAMAGE := 10
-const ROCKET_DAMAGE := 80
 const ENTER_DISTANCE := 5.0
 const REBUILD_SECONDS := 10.0
 
@@ -108,10 +106,13 @@ func _unhandled_input(event: InputEvent) -> void:
 		var speed := MOUSE_SPEED * Settings.heli_sensitivity * _camera.fov / HeliWeapons.NORMAL_FOV
 		# Nicht sofort drehen, sondern vormerken. _steer() holt es traege nach.
 		_turn_left = clampf(_turn_left - event.relative.x * speed, -1.0, 1.0)
-		_pivot.rotation.x = clampf(_pivot.rotation.x - event.relative.y * speed, -1.2, 0.6)
+		var up_down: float = event.relative.y * speed * (1.0 if Settings.invert_heli else -1.0)
+		_pivot.rotation.x = clampf(_pivot.rotation.x + up_down, -1.2, 0.6)
 	elif event.is_action_pressed("camera"):
 		_cockpit_view = not _cockpit_view
 		_apply_view()
+	else:
+		weapons.handle_event(event)
 
 
 func _physics_process(delta: float) -> void:
@@ -249,6 +250,7 @@ func _explode(winner_id: int) -> void:
 func _set_state(new_pilot: int, new_hp: int, new_intact: bool) -> void:
 	if intact and not new_intact:
 		Toon.explosion(get_parent(), position + Vector3.UP, 5.0)
+		Sfx.play_at("explosion", global_position, 6.0)
 	elif new_intact and not intact:
 		position = _home
 		rotation = Vector3.ZERO
@@ -309,9 +311,12 @@ func _build() -> void:
 		Toon.box(_body, Vector3(0.1, 0.5, 0.1), Vector3(0.8 * side, 0.33, 0.7), dark)
 		Toon.box(_body, Vector3(0.1, 0.5, 0.1), Vector3(0.8 * side, 0.33, -0.9), dark)
 
-	# Bordwaffe unter der Nase
+	# Minigun unter der Nase: sechs Laeufe im Kreis
 	Toon.sphere(_body, 0.25, Vector3(0, 0.5, -1.9), dark, 0.02)
-	Toon.box(_body, Vector3(0.12, 0.12, 0.9), Vector3(0, 0.45, -2.4), dark, 0.02)
+	for i in 6:
+		var around := Vector3(0.07, 0, 0).rotated(Vector3.BACK, TAU * i / 6.0)
+		Toon.tube(_body, 0.03, 0.9, Vector3(0, 0.45, -2.4) + around, Color("4b525b"), 0.012)
+	Toon.tube(_body, 0.12, 0.08, Vector3(0, 0.45, -2.6), dark, 0.012)
 
 	# Raketenwerfer links und rechts
 	for side: float in [-1.0, 1.0]:

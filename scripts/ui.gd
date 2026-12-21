@@ -22,6 +22,10 @@ var _heli_panel: VBoxContainer
 var _heli_text: Label
 var _heat_bar: ProgressBar
 var _heat_fill: StyleBoxFlat
+var _weapon_text: Label
+var _stamina: ProgressBar
+var _stamina_fill: StyleBoxFlat
+var _scope: ColorRect
 var _in_game := false
 
 @onready var rules: Rules = $"../Rules"
@@ -54,13 +58,42 @@ func show_heli(heli: Helicopter) -> void:
 	if heli == null:
 		return
 	var weapons := heli.weapons
-	_heli_text.text = "HELICOPTER %d %%\nROCKETS %d / %d\n%s" % [
-		roundi(100.0 * heli.hp / Helicopter.MAX_HP), weapons.rockets, HeliWeapons.MAX_ROCKETS,
-		"OVERHEATED!" if weapons.overheated else "GUN HEAT"]
+	var gun := "OVERHEATED!" if weapons.overheated else "MINIGUN"
+	var rockets := "ROCKETS %d / %d" % [weapons.rockets, HeliWeapons.MAX_ROCKETS]
+	# Der Pfeil zeigt, was gerade ausgewaehlt ist.
+	if weapons.rockets_selected:
+		rockets = "> " + rockets
+	else:
+		gun = "> " + gun
+	_heli_text.text = "HELICOPTER %d %%\n%s\n%s" % [
+		roundi(100.0 * heli.hp / Helicopter.MAX_HP), rockets, gun]
 	_heat_bar.value = weapons.heat
 	# Von Gelb nach Rot, je heisser die Waffe ist.
 	_heat_fill.bg_color = Color("f2c230").lerp(Color("e0332b"),
 			1.0 if weapons.overheated else weapons.heat)
+
+
+## Waffe und Schuss unten rechts. null = nichts anzeigen.
+func show_weapon(weapons: PlayerWeapons) -> void:
+	_weapon_text.visible = weapons != null
+	if weapons == null:
+		return
+	var text := "%d / %d" % [weapons.ammo, Weapons.MAGAZINE]
+	if weapons.knife_out:
+		text = "UNLIMITED"
+	elif weapons.reload_progress() >= 0.0:
+		text = "RELOADING %d %%" % roundi(weapons.reload_progress() * 100.0)
+	_weapon_text.text = "%s\n%s" % [weapons.current_data().name, text]
+
+
+func show_stamina(amount: float, exhausted: bool) -> void:
+	_stamina.value = amount
+	_stamina_fill.bg_color = Color("e0332b") if exhausted else Color("f2c230")
+
+
+func show_aim(scope: bool, crosshair: bool) -> void:
+	_scope.visible = scope
+	_crosshair.visible = crosshair
 
 
 func show_status(text: String) -> void:
@@ -106,6 +139,7 @@ func _show_elimination(winner: String, loser: String) -> void:
 
 
 func _flash_crosshair() -> void:
+	Sfx.play("hit", -6.0)
 	_crosshair.modulate = Color.RED
 	await get_tree().create_timer(0.12).timeout
 	_crosshair.modulate = Color.WHITE
@@ -134,6 +168,13 @@ func _build_menu() -> void:
 
 func _build_hud() -> void:
 	_hud = _full_screen()
+	_scope = ColorRect.new()
+	_scope.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_scope.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_scope.material = ShaderMaterial.new()
+	_scope.material.shader = load("res://shaders/scope.gdshader")
+	_scope.hide()
+	_hud.add_child(_scope)
 	_crosshair = _label("+", 34)
 	_place(_crosshair, Control.PRESET_CENTER)
 	_health = ProgressBar.new()
@@ -141,6 +182,21 @@ func _build_hud() -> void:
 	_health.add_theme_stylebox_override("background", _bar_style(Color("15151ccc")))
 	_health.add_theme_stylebox_override("fill", _bar_style(Color("3fae49")))
 	_place(_health, Control.PRESET_BOTTOM_LEFT)
+	_stamina = ProgressBar.new()
+	_stamina.max_value = 1.0
+	_stamina.step = 0.001
+	_stamina.show_percentage = false
+	_stamina.custom_minimum_size = Vector2(280, 12)
+	_stamina_fill = _bar_style(Color("f2c230"))
+	_stamina.add_theme_stylebox_override("background", _bar_style(Color("15151ccc")))
+	_stamina.add_theme_stylebox_override("fill", _stamina_fill)
+	_place(_stamina, Control.PRESET_BOTTOM_LEFT)
+	_stamina.offset_top -= 38.0   # Ueber der Lebensanzeige
+	_stamina.offset_bottom -= 38.0
+	_weapon_text = _label("", 24)
+	_weapon_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_place(_weapon_text, Control.PRESET_BOTTOM_RIGHT)
+	_weapon_text.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_scores = _label("", 20)
 	_place(_scores, Control.PRESET_TOP_RIGHT)
 	_news = _label("", 24)
@@ -181,6 +237,10 @@ func _build_pause() -> void:
 			func(value: float) -> void: Settings.mouse_sensitivity = value)
 	_add_slider(box, "Helicopter sensitivity", Settings.heli_sensitivity,
 			func(value: float) -> void: Settings.heli_sensitivity = value)
+	_add_switch(box, "Invert mouse up/down (on foot)", Settings.invert_foot,
+			func(value: bool) -> void: Settings.invert_foot = value)
+	_add_switch(box, "Invert mouse up/down (helicopter)", Settings.invert_heli,
+			func(value: bool) -> void: Settings.invert_heli = value)
 	box.add_child(_button("Leave game", leave_pressed.emit))
 
 
@@ -243,6 +303,16 @@ func _add_slider(box: Container, text: String, value: float, apply: Callable) ->
 		apply.call(new_value)
 		Settings.save())
 	box.add_child(slider)
+
+
+func _add_switch(box: Container, text: String, value: bool, apply: Callable) -> void:
+	var button := CheckButton.new()
+	button.text = text
+	button.button_pressed = value
+	button.toggled.connect(func(new_value: bool) -> void:
+		apply.call(new_value)
+		Settings.save())
+	box.add_child(button)
 
 
 func _bar_style(color: Color) -> StyleBoxFlat:

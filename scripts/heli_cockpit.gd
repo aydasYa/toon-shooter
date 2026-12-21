@@ -42,9 +42,9 @@ func _process(_delta: float) -> void:
 	_flight_screen.text = "ALT  %3d m\nSPD  %3d km/h\nHULL %3d %%" % [
 		roundi(heli.global_position.y), roundi(speed),
 		roundi(100.0 * heli.hp / Helicopter.MAX_HP)]
-	_weapon_screen.text = "GUN  %s\nHEAT %3d %%\nRKT  %d / %d" % [
-		"HOT!" if weapons.overheated else "READY", roundi(weapons.heat * 100.0),
-		weapons.rockets, HeliWeapons.MAX_ROCKETS]
+	_weapon_screen.text = "%s\nHEAT %3d %%\nRKT  %d / %d" % [
+		"ROCKETS" if weapons.rockets_selected else ("HOT!" if weapons.overheated else "MINIGUN"),
+		roundi(weapons.heat * 100.0), weapons.rockets, HeliWeapons.MAX_ROCKETS]
 	_weapon_screen.modulate = Color("ff5a3c") if weapons.overheated else Color("7dff9a")
 
 

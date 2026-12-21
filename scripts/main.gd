@@ -80,7 +80,8 @@ func _setup_keys() -> void:
 	var keys := {
 		"forward": KEY_W, "back": KEY_S, "left": KEY_A, "right": KEY_D,
 		"jump": KEY_SPACE, "sprint": KEY_SHIFT, "camera": KEY_V, "pause": KEY_ESCAPE,
-		"use": KEY_E, "down": KEY_SHIFT, "rocket": KEY_F,
+		"use": KEY_E, "down": KEY_SHIFT, "reload": KEY_R,
+		"switch": KEY_Q, "weapon_1": KEY_1, "weapon_2": KEY_2,
 	}
 	for action: String in keys:
 		if InputMap.has_action(action):

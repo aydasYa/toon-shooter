@@ -3,11 +3,18 @@ extends Node
 ## Ein Knall ist vor allem Rauschen, das schnell leiser wird, plus ein tiefer "Bumm"-Ton.
 
 const RATE := 22050
+# Diese Klaenge gehoeren zum Regler "Weapons", alle anderen zu "Steps & effects".
+const WEAPON_SOUNDS := ["rifle", "sniper", "mg", "minigun", "rocket", "explosion", "throw", "knife_hit"]
 
 var _sounds := {}
 
 
 func _ready() -> void:
+	# Ein "Bus" ist wie ein Kanal am Mischpult. Beide laufen am Ende in "Master" zusammen.
+	for bus: String in ["Weapons", "Effects"]:
+		AudioServer.add_bus()
+		AudioServer.set_bus_name(AudioServer.bus_count - 1, bus)
+	apply_volumes()
 	# _bang(Laenge, wie schnell leiser, wie dumpf 0-1, Bumm-Tonhoehe, Bumm-Staerke)
 	_sounds["rifle"] = _bang(0.28, 22.0, 0.45, 130.0, 0.7)
 	_sounds["sniper"] = _bang(0.9, 7.0, 0.3, 75.0, 1.0)
@@ -24,10 +31,28 @@ func _ready() -> void:
 	_sounds["step"] = _bang(0.09, 45.0, 0.12, 90.0, 0.5)
 
 
+## Uebernimmt die Lautstaerken aus den Einstellungen.
+func apply_volumes() -> void:
+	var volumes := {
+		"Master": Settings.volume_master,
+		"Weapons": Settings.volume_weapons,
+		"Effects": Settings.volume_effects,
+	}
+	for bus: String in volumes:
+		var index := AudioServer.get_bus_index(bus)
+		# Lautstaerke wird in Dezibel gemessen, linear_to_db rechnet um.
+		AudioServer.set_bus_volume_db(index, linear_to_db(maxf(volumes[bus], 0.0001)))
+
+
+func _bus_for(sound: String) -> String:
+	return "Weapons" if sound in WEAPON_SOUNDS else "Effects"
+
+
 ## Klang an einem Ort in der Welt: weiter weg = leiser.
 func play_at(sound: String, pos: Vector3, volume_db := 0.0) -> void:
 	var player := AudioStreamPlayer3D.new()
 	player.stream = _sounds[sound]
+	player.bus = _bus_for(sound)
 	player.volume_db = volume_db
 	player.unit_size = 14.0
 	player.max_distance = 180.0
@@ -42,6 +67,7 @@ func play_at(sound: String, pos: Vector3, volume_db := 0.0) -> void:
 func play(sound: String, volume_db := 0.0) -> void:
 	var player := AudioStreamPlayer.new()
 	player.stream = _sounds[sound]
+	player.bus = _bus_for(sound)
 	player.volume_db = volume_db
 	add_child(player)
 	player.finished.connect(player.queue_free)

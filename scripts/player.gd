@@ -43,10 +43,12 @@ var arms: FirstPerson          # Arme und Waffe, die man nur in der Ich-Perspekt
 var weapons: PlayerWeapons
 
 var _first_person := false
+var _aim_view := false         # Beim Zielen immer Ich-Perspektive
 var _scoped := false           # Blick durch das Zielfernrohr
 var _exhausted := false
 var _rest_time := 0.0
 var _aim_blend := 0.0
+var _sprint_blend := 0.0
 var _step_way := 0.0
 var _grounded := true
 var _dummy_time := 0.0
@@ -185,9 +187,10 @@ func _check_vehicle() -> void:
 
 
 func _update_ui() -> void:
-	var scoped := aiming and weapons.gun_kind() == "sniper" and not weapons.knife_out \
-			and weapons.reload_progress() < 0.0
-	if scoped != _scoped:
+	var aim_view := aiming and not weapons.knife_out
+	var scoped := aim_view and weapons.gun_kind() == "sniper" and weapons.reload_progress() < 0.0
+	if aim_view != _aim_view or scoped != _scoped:
+		_aim_view = aim_view
 		_scoped = scoped
 		_apply_camera_mode()
 	var through_sight := arms.visible and not weapons.knife_out and _aim_blend > 0.8
@@ -214,7 +217,7 @@ func _control_self(delta: float) -> void:
 		stick = Input.get_vector("left", "right", "forward", "back")
 	aiming = control and Input.is_action_pressed("aim")
 	sprinting = control and Input.is_action_pressed("sprint") and not aiming \
-			and stick != Vector2.ZERO and not _exhausted
+			and stick != Vector2.ZERO and not _exhausted and not Input.is_action_pressed("shoot")
 	if sprinting:
 		_use_stamina(SPRINT_COST * delta)
 	else:
@@ -307,7 +310,7 @@ func teleport(pos: Vector3) -> void:
 # --- Aussehen ---
 
 func _apply_camera_mode() -> void:
-	var inside := is_mine() and (_first_person or _scoped)
+	var inside := is_mine() and (_first_person or _aim_view)
 	var shown := alive and vehicle == null
 	arm.spring_length = 0.0 if inside else CAMERA_DISTANCE
 	arm.position = Vector3.ZERO if inside else SHOULDER
@@ -318,7 +321,8 @@ func _apply_camera_mode() -> void:
 func _animate(delta: float) -> void:
 	if not alive or vehicle:
 		return
-	# Beim Schiessen nimmt er die Waffe hoch und schaut durchs Visier, auch ohne rechte Maustaste.
+	# Von aussen sieht man ihn beim Schiessen immer durchs Visier schauen.
+	# In der Ich-Perspektive schiesst man aus der Huefte, bis man wirklich zielt.
 	var gun_up := aiming or weapons.raised > 0.0
 	var flat := Vector3(velocity.x, 0.0, velocity.z)
 	figure.local_velocity = flat * basis
@@ -333,10 +337,12 @@ func _animate(delta: float) -> void:
 
 	if is_mine():
 		# Ein Zielfernrohr dicht vor dem Auge wuerde alles verdecken, dafuer gibt es _scoped.
-		var near_eye := gun_up and weapons.gun_kind() != "sniper" and weapons.reload_progress() < 0.0
+		var near_eye := aiming and weapons.gun_kind() != "sniper" and weapons.reload_progress() < 0.0
 		_aim_blend = move_toward(_aim_blend, 1.0 if near_eye else 0.0, delta * 7.0)
+		var gun_high := sprinting and weapons.reload_progress() < 0.0
+		_sprint_blend = move_toward(_sprint_blend, 1.0 if gun_high else 0.0, delta * 6.0)
 		arms.animate(delta, flat.length(), _aim_blend, weapons.kick,
-				weapons.knife_out, weapons.reload_progress(), weapons.throw_progress())
+				weapons.knife_out, weapons.reload_progress(), weapons.throw_progress(), _sprint_blend)
 
 	if _grounded and not is_dummy:
 		_step_way += flat.length() * delta

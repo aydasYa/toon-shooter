@@ -21,6 +21,7 @@ func _ready() -> void:
 		elif arg.begins_with("--shots="):
 			shots = arg.trim_prefix("--shots=")
 	Net.test_mode = true
+	AudioServer.set_bus_mute(0, true)   # Leise testen
 	Net.port = { "ground": 7801, "heli": 7802, "weapons": 7803, "human": 7804, "sniper": 7805 }[part]   # Eigene Ports, stoert kein echtes Spiel.
 	Settings.mouse_sensitivity = 1.0
 	Settings.heli_sensitivity = 1.0
@@ -295,7 +296,13 @@ func _client_heli() -> void:
 	ui._set_pause(true)
 	await wait(0.1)
 	await photo("5_pause")
-	ui._set_pause(true)
+	ui._open_settings()
+	await wait(0.1)
+	await photo("6_settings")
+	ui._close_settings()
+	check("settings go back to the pause menu", ui._pause.visible and not ui._settings.visible)
+	ui._set_pause(false)
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	me()._enter_or_exit()
 	check("left helicopter", await wait_for(func() -> bool: return heli.pilot == 0, 3.0))
 	await wait(0.3)
@@ -414,7 +421,22 @@ func _host_human() -> void:
 	hold("sprint")
 	await wait(0.8)
 	check("sprinting costs stamina", player.stamina < 90.0 and player.sprinting)
+	check("gun is held up while sprinting", player.figure._sprint > 0.9
+			and player.figure.muzzle_position().y > player.position.y + 1.9)
 	await photo("2_sprint")
+	player._first_person = true
+	player._apply_camera_mode()
+	await wait(0.1)
+	await photo("2b_sprint_first_person")
+	player._first_person = false
+	player._apply_camera_mode()
+	hold("shoot")
+	await wait(0.1)
+	check("no shot while the gun comes down", weapons.ammo == 18 and not player.sprinting)
+	await wait(0.3)
+	check("shot after the sprint", weapons.ammo < 18)
+	let_go("shoot")
+	await wait(0.2)
 	var before := player.stamina
 	hold("jump")
 	await wait(0.25)
@@ -448,7 +470,20 @@ func _host_human() -> void:
 	player._first_person = true
 	player._apply_camera_mode()
 	await wait(0.4)
-	await photo("5_first_person_sight")
+	check("first person shoots from the hip", player._aim_blend == 0.0 and weapons.raised > 0.0)
+	await photo("5_first_person_hip")
+	player._first_person = false
+	player._apply_camera_mode()
+	hold("aim")
+	await wait(0.35)
+	check("aiming looks through the sight", player.arms.visible and player._aim_blend > 0.9
+			and not player.model.visible)
+	await photo("5b_first_person_sight")
+	let_go("aim")
+	await wait(0.2)
+	check("third person again after aiming", player.model.visible and not player.arms.visible)
+	player._first_person = true
+	player._apply_camera_mode()
 	check("magazine runs empty", await wait_for(func() -> bool: return weapons.ammo == 0, 5.0))
 	let_go("shoot")
 	await wait(0.6)
@@ -456,6 +491,15 @@ func _host_human() -> void:
 	await photo("6_reload")
 	check("18 shots again", await wait_for(func() -> bool: return weapons.ammo == 18, 3.0))
 	check("server counts 18 too", weapons._server_ammo == 18)
+
+	# Lautstaerke
+	var old_volume := Settings.volume_weapons
+	Settings.volume_weapons = 0.5
+	Sfx.apply_volumes()
+	var bus := AudioServer.get_bus_index("Weapons")
+	check("weapon volume changes", absf(AudioServer.get_bus_volume_db(bus) - linear_to_db(0.5)) < 0.1)
+	Settings.volume_weapons = old_volume
+	Sfx.apply_volumes()
 
 	# Wurfmesser
 	weapons.select_knife(true)

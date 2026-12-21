@@ -9,6 +9,7 @@ signal leave_pressed
 var _menu: Control
 var _hud: Control
 var _pause: Control
+var _settings: Control
 var _status: Label
 var _name_field: LineEdit
 var _address_field: LineEdit
@@ -35,8 +36,10 @@ func _ready() -> void:
 	_build_menu()
 	_build_hud()
 	_build_pause()
+	_build_settings()
 	_hud.hide()
 	_pause.hide()
+	_settings.hide()
 	rules.stats_changed.connect(_update_stats)
 	rules.hit_confirmed.connect(_flash_crosshair)
 	rules.eliminated.connect(_show_elimination)
@@ -101,13 +104,33 @@ func show_status(text: String) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if _in_game and event.is_action_pressed("pause"):
+	if not event.is_action_pressed("pause"):
+		return
+	if _settings.visible:
+		_close_settings()
+	elif _in_game:
 		_set_pause(not _pause.visible)
 
 
 func _set_pause(paused: bool) -> void:
 	_pause.visible = paused
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if paused else Input.MOUSE_MODE_CAPTURED
+
+
+func _open_settings() -> void:
+	_menu.hide()
+	_pause.hide()
+	_settings.show()
+
+
+## Zurueck dorthin, wo man herkam: Pause-Menue oder Hauptmenue.
+func _close_settings() -> void:
+	Settings.save()
+	_settings.hide()
+	if _in_game:
+		_pause.show()
+	else:
+		_menu.show()
 
 
 # --- Anzeige aktualisieren ---
@@ -162,6 +185,7 @@ func _build_menu() -> void:
 	_address_field = _field("Host address", "127.0.0.1")
 	box.add_child(_address_field)
 	box.add_child(_button("Join game", _on_join))
+	box.add_child(_button("Settings", _open_settings))
 	_status = _label("", 18)
 	box.add_child(_status)
 
@@ -233,15 +257,50 @@ func _build_pause() -> void:
 	_pause = box.get_parent()
 	box.add_child(_label("Paused", 40))
 	box.add_child(_button("Resume", _set_pause.bind(false)))
-	_add_slider(box, "Mouse sensitivity", Settings.mouse_sensitivity,
-			func(value: float) -> void: Settings.mouse_sensitivity = value)
-	_add_slider(box, "Helicopter sensitivity", Settings.heli_sensitivity,
-			func(value: float) -> void: Settings.heli_sensitivity = value)
-	_add_switch(box, "Invert mouse up/down (on foot)", Settings.invert_foot,
-			func(value: bool) -> void: Settings.invert_foot = value)
-	_add_switch(box, "Invert mouse up/down (helicopter)", Settings.invert_heli,
-			func(value: bool) -> void: Settings.invert_heli = value)
+	box.add_child(_button("Settings", _open_settings))
 	box.add_child(_button("Leave game", leave_pressed.emit))
+
+
+func _build_settings() -> void:
+	_settings = _full_screen()
+	var shade := ColorRect.new()
+	shade.color = Color("15151cd9")
+	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_settings.add_child(shade)
+	var box := _centered_box()
+	box.get_parent().reparent(_settings)
+	box.add_child(_label("Settings", 40))
+	var columns := HBoxContainer.new()
+	columns.add_theme_constant_override("separation", 60)
+	box.add_child(columns)
+
+	var sound := _column(columns, "Sound")
+	_add_volume(sound, "Master volume", "rifle", Settings.volume_master,
+			func(value: float) -> void: Settings.volume_master = value)
+	_add_volume(sound, "Weapons", "rifle", Settings.volume_weapons,
+			func(value: float) -> void: Settings.volume_weapons = value)
+	_add_volume(sound, "Steps & effects", "magazine_in", Settings.volume_effects,
+			func(value: float) -> void: Settings.volume_effects = value)
+
+	var controls := _column(columns, "Controls")
+	_add_slider(controls, "Mouse sensitivity", Settings.mouse_sensitivity,
+			func(value: float) -> void: Settings.mouse_sensitivity = value)
+	_add_slider(controls, "Helicopter sensitivity", Settings.heli_sensitivity,
+			func(value: float) -> void: Settings.heli_sensitivity = value)
+	_add_switch(controls, "Invert mouse up/down (on foot)", Settings.invert_foot,
+			func(value: bool) -> void: Settings.invert_foot = value)
+	_add_switch(controls, "Invert mouse up/down (helicopter)", Settings.invert_heli,
+			func(value: bool) -> void: Settings.invert_heli = value)
+	box.add_child(_button("Back", _close_settings))
+
+
+func _column(parent: Container, title: String) -> VBoxContainer:
+	var column := VBoxContainer.new()
+	column.custom_minimum_size = Vector2(340, 0)
+	column.add_theme_constant_override("separation", 10)
+	column.add_child(_label(title, 26))
+	parent.add_child(column)
+	return column
 
 
 func _on_host() -> void:
@@ -302,6 +361,25 @@ func _add_slider(box: Container, text: String, value: float, apply: Callable) ->
 		label.text = "%s: %.1f" % [text, new_value]
 		apply.call(new_value)
 		Settings.save())
+	box.add_child(slider)
+
+
+## Lautstaerke von 0 bis 100 %. Beim Loslassen hoert man eine Probe.
+func _add_volume(box: Container, text: String, sample: String, value: float, apply: Callable) -> void:
+	var label := _label("%s: %d %%" % [text, roundi(value * 100.0)], 18)
+	box.add_child(label)
+	var slider := HSlider.new()
+	slider.max_value = 1.0
+	slider.step = 0.05
+	slider.value = value
+	slider.custom_minimum_size = Vector2(0, 28)
+	slider.value_changed.connect(func(new_value: float) -> void:
+		label.text = "%s: %d %%" % [text, roundi(new_value * 100.0)]
+		apply.call(new_value)
+		Sfx.apply_volumes())
+	slider.drag_ended.connect(func(_changed: bool) -> void:
+		Settings.save()
+		Sfx.play(sample, -6.0))
 	box.add_child(slider)
 
 

@@ -5,6 +5,7 @@ extends Node
 ## Schuesse ab, die nicht erlaubt sind (zu schnell, Magazin leer, noch am Nachladen).
 
 const SWITCH_SECONDS := 0.35
+const SPRINT_OUT_SECONDS := 0.2 # So lange dauert es, die Waffe nach dem Sprint herunterzunehmen.
 const THROW_SECONDS := 0.6
 const THROW_RELEASE := 0.4        # Nach 40 % der Bewegung verlaesst das Messer die Hand.
 const RAISED_SECONDS := 0.9       # So lange bleibt die Waffe nach einem Schuss oben.
@@ -100,6 +101,8 @@ func start_reload() -> void:
 
 func control(delta: float, camera: Camera3D, arm: SpringArm3D) -> void:
 	_cooldown -= delta
+	if player.sprinting:
+		_cooldown = maxf(_cooldown, SPRINT_OUT_SECONDS)
 	if not _throw_sent and _throw_left <= THROW_SECONDS * (1.0 - THROW_RELEASE):
 		_throw_sent = true
 		Sfx.play_at("throw", player.eye_position())

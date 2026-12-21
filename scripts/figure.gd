@@ -61,6 +61,7 @@ var _run := 0.0
 var _air := 0.0
 var _squash := 0.0
 var _aim := 0.0
+var _sprint := 0.0
 var _recoil := 0.0
 var _was_grounded := true
 
@@ -203,6 +204,9 @@ func animate(delta: float) -> void:
 	_recoil = move_toward(_recoil, 0.0, delta * 9.0)
 	_aim = move_toward(_aim, 1.0 if aiming and reload < 0.0 else 0.0, delta * 7.0)
 
+	var gun_high := sprinting and not aiming and reload < 0.0
+	_sprint = move_toward(_sprint, 1.0 if gun_high else 0.0, delta * 6.0)
+
 	var height := _animate_legs(delta, speed)
 	_animate_torso(height)
 	gun.visible = not knife_out
@@ -269,13 +273,21 @@ func _set_hand(side: int, target: Vector3) -> void:
 
 
 func _pose_gun() -> void:
-	# Gesenkt: Waffe schraeg vor der Brust. Beim Sprinten noch steiler.
-	var low := 0.45 + (0.35 * _run if sprinting else 0.0)
+	# Gesenkt: Waffe schraeg vor der Brust.
+	var low := 0.45
 	var ready := Transform3D(
 			Basis(Vector3.UP, PI + 0.65) * Basis(Vector3.RIGHT, -low),
 			Vector3(-0.1, _spec.shoulder.y - 0.27, 0.3 + _spec.arm_radii[0] * 0.8))
 	ready.origin.y += _torso.position.y - _spec.hip.y
 	ready.origin.x += sin(_phase) * 0.03 * _run
+
+	# Beim Sprinten: Waffe senkrecht hochgehalten wie ein Schwert, der Lauf zeigt zum Himmel.
+	var high := Transform3D(
+			Basis(Vector3.BACK, 0.12) * Basis(Vector3.RIGHT, -1.4) * Basis(Vector3.UP, PI),
+			Vector3(-_spec.shoulder.x * 0.6, _spec.shoulder.y - 0.24, 0.26 + _spec.arm_radii[0]))
+	high.origin.y += _torso.position.y - _spec.hip.y + absf(sin(_phase)) * 0.04
+	high.origin.x += sin(_phase) * 0.04
+	ready = ready.interpolate_with(high, smoothstep(0.0, 1.0, _sprint))
 
 	# Gezielt: Das Visier sitzt genau vor dem Auge und folgt dem Blick.
 	var look := Basis(Vector3.RIGHT, -pitch) * Basis(Vector3.UP, PI)

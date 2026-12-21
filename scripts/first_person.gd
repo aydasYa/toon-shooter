@@ -4,6 +4,7 @@ extends Node3D
 
 const HIP := Vector3(0.2, -0.2, -0.42)      # Waffe an der Huefte
 const KNIFE_HIP := Vector3(0.24, -0.17, -0.45)
+const SPRINT := Vector3(0.2, -0.24, -0.5)    # Hochgehalten beim Sprinten
 const EYE_DISTANCE := 0.24                  # Abstand vom Auge zum Visier
 
 var gun: WeaponModel
@@ -37,9 +38,9 @@ func muzzle_position() -> Vector3:
 	return gun.to_global(gun.muzzle)
 
 
-## aim, recoil: 0 bis 1. reload, throwing: 0 bis 1 oder -1.
+## aim, recoil, sprint: 0 bis 1. reload, throwing: 0 bis 1 oder -1.
 func animate(delta: float, speed: float, aim: float, recoil: float,
-		knife_out: bool, reload: float, throwing: float) -> void:
+		knife_out: bool, reload: float, throwing: float, sprint := 0.0) -> void:
 	_time += delta * (2.0 + speed * 1.6)
 	var sway := Vector3(sin(_time) * 0.012, -absf(cos(_time)) * 0.012, 0) \
 			* clampf(speed / 5.0, 0.12, 1.4) * (1.0 - aim * 0.9)
@@ -54,6 +55,10 @@ func animate(delta: float, speed: float, aim: float, recoil: float,
 	place.z += recoil * lerpf(0.06, 0.025, blend)
 	gun.position = place
 	gun.rotation = Vector3(recoil * lerpf(0.07, 0.012, blend), 0.06 * (1.0 - blend), 0)
+	# Beim Sprinten zeigt der Lauf nach oben, wie ein hochgehaltenes Schwert.
+	var up := smoothstep(0.0, 1.0, sprint)
+	gun.position = gun.position.lerp(SPRINT + sway * 2.0, up)
+	gun.rotation = gun.rotation.lerp(Vector3(1.25, 0.0, 0.12), up)
 	gun.magazine.position = gun.magazine_home
 	gun.magazine.visible = true
 	var left := gun.fore

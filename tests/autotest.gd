@@ -1037,6 +1037,30 @@ func _host_bots() -> void:
 	await wait(0.2)
 	check("does not see through a house", not bot.brain.can_see(me()))
 
+	var tag: Label3D = main.name_tags.tag_of(bot)
+	await wait(0.4)
+	check("no name through a house", not tag.visible)
+	me().teleport(Vector3(0, 0.05, 62))
+	bot.teleport(Vector3(0, 0.05, 54))
+	await aim_at(bot.position + Vector3(4, 1.2, 0))
+	await wait(0.4)
+	check("name is see-through when in sight", tag.visible and tag.modulate.a > 0.5 and tag.modulate.a < 0.8)
+	check("bots are named after their class", tag.text == "Soldier 1" \
+			and rules.stats[-2].name == "Sniper 1" and rules.stats[-3].name == "Gunner 1")
+	check("no outline without aiming", main.name_tags.aimed == null)
+	await photo("0_name_in_sight")
+	await aim_at(bot.position + Vector3.UP * 1.1)
+	await wait(0.4)
+	check("outline when aiming at a bot", main.name_tags.aimed == bot and is_equal_approx(tag.modulate.a, 1.0))
+	await photo("0b_name_aimed")
+	bot.teleport(Vector3(0, 0.05, 27))
+	await aim_at(bot.position + Vector3.UP * 1.1)
+	await wait(0.4)
+	await photo("0c_name_far")
+	bot.teleport(Vector3(12, 0.05, 16))
+	me().teleport(Vector3(12, 0.05, -4))
+	await wait(0.2)
+
 	# Weg um das Haus herum
 	var map := bot.get_world_3d().navigation_map
 	check("paths are ready", await wait_for(func() -> bool:

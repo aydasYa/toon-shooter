@@ -8,10 +8,14 @@ const PLAYER_SCENE := preload("res://scenes/player.tscn")
 @onready var rules: Rules = $Rules
 @onready var ui: GameUI = $UI
 
+var name_tags: NameTags
+
 
 func _ready() -> void:
 	_setup_keys()
 	spawner.spawn_function = _create_player
+	name_tags = NameTags.new(rules)
+	add_child(name_tags)
 
 	ui.host_pressed.connect(_on_host)
 	ui.join_pressed.connect(_on_join)

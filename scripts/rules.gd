@@ -51,8 +51,11 @@ func add_player(id: int, player_name: String, class_id: int) -> void:
 
 
 func add_bots() -> void:
+	# Namen wie "Sniper 1": Jede Klasse zaehlt fuer sich.
 	for i in BOT_COUNT:
-		_add(-1 - i, "Bot %d" % (i + 1), i % Classes.LIST.size(), Classes.NO_TEAM)
+		var class_id := i % Classes.LIST.size()
+		var number := floori(float(i) / Classes.LIST.size()) + 1
+		_add(-1 - i, "%s %d" % [Classes.LIST[class_id].name, number], class_id, Classes.NO_TEAM)
 
 
 func _add(id: int, player_name: String, class_id: int, team: int) -> void:

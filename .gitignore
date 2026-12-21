@@ -1,0 +1,5 @@
+# Godot baut diesen Ordner selbst neu, er gehoert nicht ins Projekt.
+.godot/
+# Fertig exportierte Spiele
+build/
+*.tmp

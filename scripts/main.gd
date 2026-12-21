@@ -28,7 +28,9 @@ func _ready() -> void:
 
 	# Zum Testen: Spiel mit "-- --host" oder "-- --join=127.0.0.1" starten.
 	for arg in OS.get_cmdline_user_args():
-		if arg == "--host":
+		if arg.begins_with("--port="):
+			Net.port = arg.trim_prefix("--port=").to_int()
+		elif arg == "--host":
 			_on_host.call_deferred()
 		elif arg.begins_with("--join="):
 			_on_join.call_deferred(arg.trim_prefix("--join="))

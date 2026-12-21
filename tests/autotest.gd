@@ -23,18 +23,22 @@ func _ready() -> void:
 			shots = arg.trim_prefix("--shots=")
 	Net.test_mode = true
 	AudioServer.set_bus_mute(0, true)   # Leise testen
-	Net.port = { "ground": 7801, "heli": 7802, "weapons": 7803, "human": 7804, "sniper": 7805, "flight": 7806, "grenades": 7807, "bots": 7808, "village": 7809 }[part]   # Eigene Ports, stoert kein echtes Spiel.
+	Net.port = { "ground": 7801, "heli": 7802, "weapons": 7803, "human": 7804, "sniper": 7805, "flight": 7806, "grenades": 7807, "bots": 7808, "village": 7809, "exe": 7810 }[part]   # Eigene Ports, stoert kein echtes Spiel.
 	Settings.mouse_sensitivity = 1.0
 	Settings.heli_sensitivity = 1.0
 	Net.player_name = role
 	Net.class_id = Classes.SOLDIER if role == "host" else Classes.GUNNER
 	# Der Dorf-Client startet absichtlich mit der falschen Karte: Der Host muss sie ihm schicken.
-	Net.map_id = World.VILLAGE if part == "village" and role == "host" else World.TRAINING
+	Net.map_id = World.VILLAGE if part in ["village", "exe"] and role == "host" else World.TRAINING
 	BotBrain.attack = part == "bots"   # Sonst wuerden die Bots jeden anderen Test stoeren.
 	if part == "sniper":
 		Net.class_id = Classes.SNIPER
 	main = load("res://scenes/main.tscn").instantiate()
-	add_child(main)
+	if part == "exe":   # Gleicher Platz im Baum wie in der .exe, sonst finden sich beide nicht.
+		get_tree().root.add_child.call_deferred(main)
+		await main.ready
+	else:
+		add_child(main)
 	_ignore_real_input()
 	rules = main.get_node("Rules")
 	ui = main.get_node("UI")
@@ -1286,3 +1290,23 @@ func _client_village() -> void:
 	await photo("1_red_camp")
 	print("[village client] frames per second: %d" % Engine.get_frames_per_second())
 	await wait(4.0)   # Vor dem Host gehen, sonst laedt das Spiel das Menue neu.
+
+
+## Hier tritt die fertige .exe bei: ToonShooter.exe -- --port=7810 --join=ADRESSE
+func _host_exe() -> void:
+	main._on_host()
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	check("exe joined", await wait_for(func() -> bool: return human_ids().size() == 2, 30.0))
+	if failed:
+		return
+	var other: int = human_ids().filter(func(id: int) -> bool: return id != 1)[0]
+	await wait(3.0)
+	var guest := rules.get_player(other)
+	print("[exe] guest stands at ", guest.position)
+	check("exe player stands in the red camp", guest.position.x > 55.0 and absf(guest.position.y) < 0.3)
+	me().teleport(guest.position + Vector3(4, 0.1, 0))
+	await wait(0.2)
+	await aim_at(guest.position + Vector3.UP)
+	await photo("1_guest")
+	await wait(1.0)
+	check("exe player is still there", rules.stats.has(other))

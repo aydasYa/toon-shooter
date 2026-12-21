@@ -10,6 +10,10 @@ Ein kleiner Comic-Shooter für 2 bis 4 Spieler, gebaut mit [Godot 4.8](https://g
 
 Mitspieler geben die IP-Adresse des Hosts ein und klicken auf **Join game** (UDP-Port 7777).
 
+## Fertige .exe bauen
+
+`godot --headless --export-release Windows build/ToonShooter/ToonShooter.exe` baut das Spiel für Freunde ohne Godot. Dafür braucht Godot die Export Templates 4.8. Der Ordner `build` kommt nicht auf GitHub.
+
 ## Steuerung
 
 | Taste | Zu Fuß | Im Hubschrauber |

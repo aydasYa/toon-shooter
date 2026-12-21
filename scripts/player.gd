@@ -2,7 +2,7 @@ class_name Player
 extends CharacterBody3D
 ## Eine Spielfigur. Die eigene Figur hoert auf Tastatur und Maus,
 ## die Figuren der anderen folgen nur den Daten aus dem Netzwerk.
-## Uebungsgegner werden vom Server gesteuert.
+## Bots werden vom Server gesteuert, siehe bot_brain.gd.
 ## Aussehen und Bewegungen: figure.gd. Schiessen und Nachladen: player_weapons.gd.
 
 # Diese Werte darfst du gefahrlos aendern und ausprobieren:
@@ -51,6 +51,8 @@ var _sprint_blend := 0.0
 var _step_way := 0.0
 var _grounded := true
 var _dummy_time := 0.0
+var brain: BotBrain            # Nur Bots, und nur auf dem Server.
+var alive_since := 0           # Zeitpunkt des letzten Einstiegs in Millisekunden
 
 @onready var model: Node3D = $Model
 @onready var head: Node3D = $Head
@@ -72,6 +74,9 @@ func _ready() -> void:
 	weapons.name = "Weapons"   # Fester Name, damit das Netzwerk ihn findet.
 	add_child(weapons)
 	arm.add_excluded_object(get_rid())
+	alive_since = Time.get_ticks_msec()
+	if is_dummy and is_multiplayer_authority():
+		brain = BotBrain.new(self)
 	if is_mine():
 		camera.make_current()
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -133,7 +138,9 @@ func _physics_process(delta: float) -> void:
 	elif not is_multiplayer_authority():
 		_follow_network(delta)
 	elif alive:
-		if is_dummy:
+		if is_dummy and BotBrain.attack:
+			brain.think(delta)
+		elif is_dummy:
 			_walk_dummy(delta)
 		else:
 			_control_self(delta)
@@ -222,7 +229,7 @@ func _control_self(delta: float) -> void:
 		_use_stamina(SPRINT_COST * delta)
 	else:
 		_recover(delta)
-	_walk(stick, SPRINT_SPEED if sprinting else WALK_SPEED, delta)
+	walk(stick, SPRINT_SPEED if sprinting else WALK_SPEED, delta)
 	if control and is_on_floor() and Input.is_action_just_pressed("jump") and stamina >= JUMP_COST:
 		velocity.y = JUMP_SPEED
 		_use_stamina(JUMP_COST)
@@ -248,16 +255,16 @@ func _recover(delta: float) -> void:
 		_exhausted = false
 
 
-## Uebungsgegner laufen einfach im Kreis und schiessen nicht zurueck.
+## Friedliche Bots laufen einfach im Kreis und schiessen nicht zurueck.
 func _walk_dummy(delta: float) -> void:
 	_dummy_time += delta
 	rotation.y += 0.7 * delta
 	# Ab und zu stehen bleiben, dann sind sie leichter zu treffen.
 	var walking := fmod(_dummy_time, 6.0) < 4.0
-	_walk(Vector2(0.0, -1.0 if walking else 0.0), WALK_SPEED * 0.5, delta)
+	walk(Vector2(0.0, -1.0 if walking else 0.0), WALK_SPEED * 0.5, delta)
 
 
-func _walk(stick: Vector2, speed: float, delta: float) -> void:
+func walk(stick: Vector2, speed: float, delta: float) -> void:
 	var class_speed: float = Classes.LIST[class_id].speed
 	var wish := basis * Vector3(stick.x, 0.0, stick.y) * speed * class_speed
 	velocity.x = move_toward(velocity.x, wish.x, ACCELERATION * delta)
@@ -292,6 +299,9 @@ func set_alive(value: bool) -> void:
 		weapons.reset()
 		stamina = MAX_STAMINA
 		_exhausted = false
+		alive_since = Time.get_ticks_msec()
+		if brain:
+			brain.reset()
 	alive = value
 	_refresh()
 

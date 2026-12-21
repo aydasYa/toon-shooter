@@ -22,11 +22,12 @@ func _ready() -> void:
 			shots = arg.trim_prefix("--shots=")
 	Net.test_mode = true
 	AudioServer.set_bus_mute(0, true)   # Leise testen
-	Net.port = { "ground": 7801, "heli": 7802, "weapons": 7803, "human": 7804, "sniper": 7805, "flight": 7806, "grenades": 7807 }[part]   # Eigene Ports, stoert kein echtes Spiel.
+	Net.port = { "ground": 7801, "heli": 7802, "weapons": 7803, "human": 7804, "sniper": 7805, "flight": 7806, "grenades": 7807, "bots": 7808 }[part]   # Eigene Ports, stoert kein echtes Spiel.
 	Settings.mouse_sensitivity = 1.0
 	Settings.heli_sensitivity = 1.0
 	Net.player_name = role
 	Net.class_id = Classes.SOLDIER if role == "host" else Classes.GUNNER
+	BotBrain.attack = part == "bots"   # Sonst wuerden die Bots jeden anderen Test stoeren.
 	if part == "sniper":
 		Net.class_id = Classes.SNIPER
 	main = load("res://scenes/main.tscn").instantiate()
@@ -980,3 +981,137 @@ func _host_grenades() -> void:
 	check("longest throw is limited", player.position.distance_to(sky[0]) < 45.0)
 	await wait(0.3)
 	check("no grenades left behind", rules._rockets.is_empty())
+
+
+## Wie viele von 1000 Schuessen treffen mich, wenn ich still stehe?
+func _hit_share(bot: Player, accuracy: float) -> float:
+	var hits := 0
+	var from := bot.eye_position()
+	var space := bot.get_world_3d().direct_space_state
+	for i in 1000:
+		var direction := BotBrain.shaky(from.direction_to(me().global_position + Vector3.UP), BotBrain.aim_error(accuracy))
+		var query := PhysicsRayQueryParameters3D.create(from, from + direction * 60.0)
+		query.exclude = [bot.get_rid()]
+		var hit := space.intersect_ray(query)
+		if hit and hit.collider == me():
+			hits += 1
+	return hits / 1000.0
+
+
+## Bots: sehen, zielen wie ein Mensch, schiessen, um Haeuser laufen.
+func _host_bots() -> void:
+	main._on_host()
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	await wait(0.2)
+	var bot := rules.get_player(-1)
+	for id in [-1, -2, -3]:
+		rules.get_player(id).set_physics_process(false)
+	rules.get_player(-2).teleport(Vector3(60, 0.1, -70))
+	rules.get_player(-3).teleport(Vector3(-60, 0.1, -70))
+
+	# Genauigkeit auf 20 Meter
+	me().teleport(Vector3(0, 0.05, 62))
+	bot.teleport(Vector3(0, 0.05, 42))
+	bot.rotation.y = PI   # schaut zu mir
+	await wait(0.3)
+	var share := _hit_share(bot, 6.6)
+	var far_spot := Vector3(0, 0.05, 22)
+	bot.teleport(far_spot)
+	await wait(0.1)
+	var far_share := _hit_share(bot, 6.6)
+	print("[bots] accuracy 6.6 hits %.0f %% at 20 m, %.0f %% at 40 m; 10 hits %.0f %%" % [
+		share * 100.0, far_share * 100.0, _hit_share(bot, 10.0) * 100.0])
+	check("accuracy 6.6 hits about 66 percent", share > 0.6 and share < 0.72)
+	check("worse from far away", far_share < share - 0.15)
+	check("accuracy 10 always hits", _hit_share(bot, 10.0) == 1.0)
+
+	# Sehen
+	bot.teleport(Vector3(0, 0.05, 42))
+	await wait(0.1)
+	check("sees me in front", bot.brain.can_see(me()))
+	bot.rotation.y = 0.0
+	await wait(0.1)
+	check("does not see behind itself", not bot.brain.can_see(me()))
+	bot.teleport(Vector3(12, 0.05, 16))
+	me().teleport(Vector3(12, 0.05, -4))
+	await wait(0.2)
+	check("does not see through a house", not bot.brain.can_see(me()))
+
+	# Weg um das Haus herum
+	var map := bot.get_world_3d().navigation_map
+	check("paths are ready", await wait_for(func() -> bool:
+		return NavigationServer3D.map_get_path(map, bot.position, me().position, true).size() > 2, 8.0))
+	var path := NavigationServer3D.map_get_path(map, bot.position, me().position, true)
+	var length := 0.0
+	for i in range(1, path.size()):
+		length += path[i - 1].distance_to(path[i])
+	print("[bots] path around the house %.1f m, straight line %.1f m" % [length, bot.position.distance_to(me().position)])
+	check("path leads around the house", length > bot.position.distance_to(me().position) + 0.5)
+	# Die ersten Sekunden nach dem Einstieg laesst er mich in Ruhe.
+	await wait_for(func() -> bool: return bot.brain._is_valid(me()), 4.0)
+	bot.brain.alert(me())
+	bot.set_physics_process(true)
+	check("bot runs around the house and finds me",
+			await wait_for(func() -> bool: return bot.brain.sees_target, 8.0))
+	bot.set_physics_process(false)
+
+	# Kampf im Freien
+	me().teleport(Vector3(0, 0.05, 62))
+	bot.teleport(Vector3(0, 0.05, 45))
+	bot.rotation.y = PI
+	bot.brain.reset()
+	rules.stats[1].hp = 100
+	await aim_at(bot.position + Vector3.UP * 1.2)
+	await wait(0.2)
+	var began := Time.get_ticks_msec()
+	bot.set_physics_process(true)
+	await wait_for(func() -> bool: return rules.stats[1].hp < 100, 6.0)
+	var first := (Time.get_ticks_msec() - began) / 1000.0
+	await photo("1_bot_attacks")
+	check("bot hits me, but not instantly", first > 0.35 and first < 6.0)
+	await wait_for(func() -> bool: return rules.stats[1].hp <= 0, 20.0)
+	print("[bots] first hit after %.2f s, out after %.2f s" % [first, (Time.get_ticks_msec() - began) / 1000.0])
+	check("bot can eliminate me", rules.stats[1].hp <= 0 and rules.stats[-1].points == 1)
+	await photo("2_eliminated")
+	check("I come back", await wait_for(func() -> bool: return rules.stats[1].hp > 0, 5.0))
+	bot.teleport(me().position + Vector3(6, 0, 6))
+	await wait(1.8)
+	check("a moment of peace after coming back", rules.stats[1].hp == 100)
+
+	# Sitze ich im Hubschrauber, lassen sie mich in Ruhe, auch wenn ich schiesse.
+	bot.set_physics_process(false)
+	var heli: Helicopter = get_tree().get_nodes_in_group("helicopters")[0]
+	await wait(1.5)   # Die Schonzeit nach dem Einstieg soll hier nicht der Grund sein.
+	me().teleport(heli.position + Vector3(3, 0.1, 0))
+	await wait(0.2)
+	heli.request_enter.rpc_id(1)
+	check("I sit in the helicopter", await wait_for(func() -> bool: return heli.pilot == 1, 2.0))
+	bot.teleport(heli.position + Vector3(0, 0.1, 14))
+	bot.rotation.y = 0.0   # schaut zum Hubschrauber
+	bot.brain.reset()
+	bot.brain.alert(heli)
+	bot.set_physics_process(true)
+	var heli_hp := heli.hp
+	await wait(2.5)
+	check("bots do not attack helicopters", bot.brain.target == null and heli.hp == heli_hp)
+	heli.request_exit.rpc_id(1)
+	await wait_for(func() -> bool: return heli.pilot == 0, 2.0)
+
+	# Alle drei zusammen, einfach laufen lassen: keine Fehler, keiner haengt fest
+	me().teleport(Vector3(0, 0.05, 74))
+	var ways := {}
+	for id in [-1, -2, -3]:
+		rules.get_player(id).teleport(Vector3(id * 6.0, 0.1, -30))
+		rules.get_player(id).brain.reset()
+		rules.get_player(id).set_physics_process(true)
+		ways[id] = 0.0
+	for step in 40:
+		var before := {}
+		for id: int in ways:
+			before[id] = rules.get_player(id).position
+		await wait(0.1)
+		for id: int in ways:
+			ways[id] += before[id].distance_to(rules.get_player(id).position)
+	print("[bots] walked in 4 s: ", ways)
+	check("all bots move around", ways.values().all(func(way: float) -> bool: return way > 6.0))
+	check("bots leave each other alone", rules.stats[-2].outs == 0 and rules.stats[-3].outs == 0)

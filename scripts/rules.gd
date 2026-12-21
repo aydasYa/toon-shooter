@@ -13,7 +13,7 @@ const HEAD_FACTOR := 2
 const SHOT_RANGE := 150.0
 const RESPAWN_SECONDS := 3.0
 const ROCKET_MIN_DAMAGE := 25.0    # am Rand der Explosion, in der Mitte zaehlt weapons.gd
-const DUMMY_COUNT := 3   # Uebungsgegner, damit man auch allein testen kann.
+const BOT_COUNT := 3   # Gegner vom Computer, damit man auch allein spielen kann.
 
 ## Pro Spieler-Nummer: { name, class_id, team, hp, points, outs }
 ## Uebungsgegner haben negative Nummern: -1, -2, -3.
@@ -50,9 +50,9 @@ func add_player(id: int, player_name: String, class_id: int) -> void:
 			heli.send_state_to(id)
 
 
-func add_dummies() -> void:
-	for i in DUMMY_COUNT:
-		_add(-1 - i, "Dummy %d" % (i + 1), i % Classes.LIST.size(), Classes.NO_TEAM)
+func add_bots() -> void:
+	for i in BOT_COUNT:
+		_add(-1 - i, "Bot %d" % (i + 1), i % Classes.LIST.size(), Classes.NO_TEAM)
 
 
 func _add(id: int, player_name: String, class_id: int, team: int) -> void:
@@ -178,6 +178,9 @@ func _damage_player(victim_id: int, damage: int, shooter_id: int) -> void:
 	if not stats.has(victim_id) or stats[victim_id].hp <= 0 or _same_team(victim_id, shooter_id):
 		return   # Mitspieler kann man nicht treffen.
 	_confirm_hit_to(shooter_id, damage >= stats[victim_id].hp)
+	var victim := get_player(victim_id)
+	if victim and victim.brain:
+		victim.brain.alert(_body_of(shooter_id))
 	if damage >= stats[victim_id].hp:
 		eliminate(victim_id, shooter_id)
 	else:
@@ -185,9 +188,15 @@ func _damage_player(victim_id: int, damage: int, shooter_id: int) -> void:
 		_send_stats.rpc(stats)
 
 
+## Die Figur dieses Spielers, oder sein Hubschrauber, falls er gerade fliegt.
+func _body_of(id: int) -> Node3D:
+	var heli := Helicopter.piloted_by(get_tree(), id)
+	return heli if heli else get_player(id)
+
+
 ## Der Schuetze koennte das Spiel verlassen haben, waehrend die Kugel noch flog.
 func _confirm_hit_to(id: int, out: bool) -> void:
-	if stats.has(id):
+	if id > 0 and stats.has(id):   # Bots brauchen keinen Hitmarker.
 		_confirm_hit.rpc_id(id, out)
 
 

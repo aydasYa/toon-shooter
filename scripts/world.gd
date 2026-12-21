@@ -18,6 +18,22 @@ func _ready() -> void:
 	_build_helicopters()
 
 
+## Nur Server: Godot berechnet einmal, wo man laufen kann. So finden Bots um Haeuser herum.
+func bake_paths() -> void:
+	var walkable := NavigationMesh.new()
+	walkable.geometry_parsed_geometry_type = NavigationMesh.PARSED_GEOMETRY_STATIC_COLLIDERS
+	walkable.geometry_source_geometry_mode = NavigationMesh.SOURCE_GEOMETRY_GROUPS_WITH_CHILDREN
+	walkable.geometry_source_group_name = "walkable_world"
+	add_to_group("walkable_world")
+	walkable.agent_radius = 0.5
+	walkable.agent_height = 2.0
+	walkable.agent_max_climb = 0.25
+	var region := NavigationRegion3D.new()
+	region.navigation_mesh = walkable
+	add_child(region)
+	region.bake_navigation_mesh()   # Im Hintergrund, das Spiel laeuft weiter.
+
+
 func random_spawn(team: int) -> Vector3:
 	var spawns := DUMMY_SPAWNS
 	if team == Classes.BLUE:

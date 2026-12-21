@@ -248,6 +248,28 @@ func request_reload() -> void:
 	_show_reload.rpc()
 
 
+## Nur Server: Ein Bot schiesst. Fuer ihn gelten dieselben Regeln: Tempo, Magazin, Nachladen.
+## "error" ist sein Zielfehler in Grad. Gibt true zurueck, wenn ein Schuss raus ist.
+func bot_shoot(target: Vector3, error: float) -> bool:
+	var now := Time.get_ticks_msec()
+	var data := gun_data()
+	if now < _server_ready_at or now - _server_last_shot < data.gap * 1000.0:
+		return false
+	if _server_ammo <= 0:
+		_server_ammo = Weapons.MAGAZINE
+		_server_ready_at = now + int(data.reload * 1000.0)
+		_show_reload.rpc()
+		return false
+	_server_last_shot = now
+	_server_ammo -= 1
+	var from := player.eye_position()
+	var seconds: float = from.distance_to(target) / data.speed
+	target.y += 0.5 * data.gravity * seconds * seconds   # Bullet Drop ausgleichen
+	var direction := BotBrain.shaky(from.direction_to(target), error)
+	player.rules.launch(gun_kind(), player.name.to_int(), from, direction)
+	return true
+
+
 # --- Vom Server an alle, damit man es auch bei den anderen sieht ---
 
 @rpc("authority", "call_local", "reliable")

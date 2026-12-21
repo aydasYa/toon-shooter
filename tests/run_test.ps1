@@ -9,7 +9,7 @@ New-Item -ItemType Directory -Force $Out | Out-Null
 $shots = $Out.Replace('\', '/')
 $groups = @(
 	@('ground-host', 'ground-client', 'flight-host', 'sniper-host'),
-	@('heli-host', 'heli-client', 'human-host'),
+	@('heli-host', 'heli-client', 'human-host', 'bots-host'),
 	@('weapons-host', 'weapons-client', 'grenades-host')
 )
 foreach ($group in $groups) {

@@ -39,6 +39,10 @@ Der Punkt in der Mitte zeigt, wohin du zielst. Der Ring zeigt, wohin die Waffe g
 
 Alle drei Klassen werfen mit G drei Granaten auf einmal. Je weiter der Wurf, desto weiter liegen sie auseinander. Eine Granate nimmt 2/6 vom vollen Leben. Schaden, Streuung und Tempo aller Waffen stehen in `scripts/weapons.gd`.
 
+## Bots
+
+Drei Bots suchen und beschießen dich. Sie sehen nicht durch Wände, brauchen einen Moment zum Reagieren und mÜssen nachladen. Ihre Genauigkeit steht oben in `scripts/bot_brain.gd`: `ACCURACY` von 0 bis 10, eingestellt ist 6.6. Hubschrauber greifen sie erstmal nicht an (`ATTACK_HELICOPTERS`).
+
 ## Fluggefühl ändern
 
 `scenes/helicopter.tscn` in Godot öffnen, links den Knoten **Flight** anklicken und rechts im Inspector die Werte ändern. Die Comic-Neigung steht im Knoten **Visual**, die Kamera im Knoten **Camera**.

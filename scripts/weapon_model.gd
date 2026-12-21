@@ -61,12 +61,13 @@ func _make_magazine(home: Vector3) -> void:
 	add_child(magazine)
 
 
-## Leuchtender Punkt, den man im Visier sieht.
+## Leuchtender Punkt, den man im Visier sieht. Ein bisschen durchsichtig, damit er nichts verdeckt.
 func _glow(radius: float, pos: Vector3, color: Color) -> void:
 	var dot := Toon.sphere(self, radius, pos, color, 0.0)
 	var mat := StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_color = color
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(color, 0.9)
 	dot.material_override = mat
 
 
@@ -97,7 +98,7 @@ func _build_rifle() -> void:
 	for side: float in [-1.0, 1.0]:
 		_box(Vector3(0.007, 0.062, 0.03), Vector3(0.031 * side, 0.12, -0.01), DARK)
 	_box(Vector3(0.069, 0.007, 0.03), Vector3(0, 0.154, -0.01), DARK)
-	_glow(0.0026, Vector3(0, 0.122, -0.01), Color("ff2a1a"))
+	_glow(0.00234, Vector3(0, 0.122, -0.01), Color("ff2a1a"))
 	muzzle = Vector3(0, 0.005, -0.72)
 	grip = Vector3(0, -0.11, 0.12)
 	fore = Vector3(0, -0.055, -0.33)
@@ -168,7 +169,7 @@ func _build_mg() -> void:
 	for side: float in [-1.0, 1.0]:
 		_box(Vector3(0.012, 0.04, 0.012), Vector3(0.02 * side, 0.115, 0.1), DARK)
 	_box(Vector3(0.01, 0.1, 0.012), Vector3(0, 0.08, -0.56), DARK)
-	_glow(0.005, Vector3(0, 0.132, -0.555), Color("ff9d2e"))
+	_glow(0.0045, Vector3(0, 0.132, -0.555), Color("ff9d2e"))
 	muzzle = Vector3(0, 0.01, -0.89)
 	grip = Vector3(0, -0.13, 0.13)
 	fore = Vector3(0, -0.12, -0.33)

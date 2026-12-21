@@ -36,7 +36,8 @@ func _on_host() -> void:
 		return
 	ui.show_game()
 	rules.add_player(1, Net.player_name, Net.class_id)
-	rules.add_dummies()
+	$World.bake_paths()
+	rules.add_bots()
 
 
 func _on_join(address: String) -> void:

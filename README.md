@@ -18,7 +18,7 @@ Mitspieler geben die IP-Adresse des Hosts ein und klicken auf **Join game** (UDP
 | Leertaste | springen (kostet Ausdauer) | steigen |
 | Umschalt links | sprinten (kostet Ausdauer) | sinken |
 | Linke Maustaste | schießen oder Messer werfen | gewählte Waffe |
-| Rechte Maustaste | durchs Visier zielen | Zoom |
+| Rechte Maustaste | zielen (von außen: Zoom, Ich-Perspektive: durchs Visier) | Zoom |
 | R | nachladen (18 Schuss) | |
 | Q (oder 1 und 2) | Waffe / Wurfmesser | Minigun / Raketen |
 | V | Perspektive wechseln | Cockpit |

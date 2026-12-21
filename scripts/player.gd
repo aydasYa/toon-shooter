@@ -43,7 +43,6 @@ var arms: FirstPerson          # Arme und Waffe, die man nur in der Ich-Perspekt
 var weapons: PlayerWeapons
 
 var _first_person := false
-var _aim_view := false         # Beim Zielen immer Ich-Perspektive
 var _scoped := false           # Blick durch das Zielfernrohr
 var _exhausted := false
 var _rest_time := 0.0
@@ -187,10 +186,10 @@ func _check_vehicle() -> void:
 
 
 func _update_ui() -> void:
-	var aim_view := aiming and not weapons.knife_out
-	var scoped := aim_view and weapons.gun_kind() == "sniper" and weapons.reload_progress() < 0.0
-	if aim_view != _aim_view or scoped != _scoped:
-		_aim_view = aim_view
+	# Von aussen zoomt Zielen nur heran. Durchs Visier schaut man nur in der Ich-Perspektive.
+	var scoped := _first_person and aiming and not weapons.knife_out \
+			and weapons.gun_kind() == "sniper" and weapons.reload_progress() < 0.0
+	if scoped != _scoped:
 		_scoped = scoped
 		_apply_camera_mode()
 	var through_sight := arms.visible and not weapons.knife_out and _aim_blend > 0.8
@@ -310,7 +309,7 @@ func teleport(pos: Vector3) -> void:
 # --- Aussehen ---
 
 func _apply_camera_mode() -> void:
-	var inside := is_mine() and (_first_person or _aim_view)
+	var inside := is_mine() and _first_person
 	var shown := alive and vehicle == null
 	arm.spring_length = 0.0 if inside else CAMERA_DISTANCE
 	arm.position = Vector3.ZERO if inside else SHOULDER

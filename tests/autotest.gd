@@ -473,16 +473,20 @@ func _host_human() -> void:
 	await wait(0.4)
 	check("first person shoots from the hip", player._aim_blend == 0.0 and weapons.raised > 0.0)
 	await photo("5_first_person_hip")
-	player._first_person = false
-	player._apply_camera_mode()
 	hold("aim")
 	await wait(0.35)
 	check("aiming looks through the sight", player.arms.visible and player._aim_blend > 0.9
 			and not player.model.visible)
 	await photo("5b_first_person_sight")
+	player._first_person = false
+	player._apply_camera_mode()
+	await wait(0.3)
+	check("third person only zooms", player.model.visible and not player.arms.visible
+			and player.camera.fov < 52.0 and player.arm.spring_length > 3.0 and ui._crosshair.show_dot)
+	await photo("5c_third_person_zoom")
 	let_go("aim")
-	await wait(0.2)
-	check("third person again after aiming", player.model.visible and not player.arms.visible)
+	await wait(0.4)
+	check("zoom goes back", player.camera.fov > 73.0)
 	player._first_person = true
 	player._apply_camera_mode()
 	check("magazine runs empty", await wait_for(func() -> bool: return weapons.ammo == 0, 5.0))
@@ -552,6 +556,12 @@ func _host_sniper() -> void:
 	player.rotation.y = 0.0
 	hold("aim")
 	await wait(0.6)
+	check("sniper only zooms in third person", player.model.visible and not ui._scope.visible
+			and ui._crosshair.show_dot and player.camera.fov < 22.0)
+	await photo("0_third_person_zoom")
+	player._first_person = true
+	player._apply_camera_mode()
+	await wait(0.2)
 	check("scope is visible while aiming", ui._scope.visible and not ui._crosshair.show_dot)
 	check("scope zooms in", player.camera.fov < 22.0)
 	await photo("1_scope")
@@ -561,9 +571,7 @@ func _host_sniper() -> void:
 	check("sniper shot used one round", player.weapons.ammo == 17)
 	let_go("aim")
 	await wait(0.5)
-	check("scope is gone after aiming", not ui._scope.visible and player.model.visible)
-	player._first_person = true
-	player._apply_camera_mode()
+	check("scope is gone after aiming", not ui._scope.visible and player.arms.visible)
 	await wait(1.0)
 	await photo("2_first_person")
 	player.arms.hide()

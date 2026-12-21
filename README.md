@@ -23,9 +23,21 @@ Mitspieler geben die IP-Adresse des Hosts ein und klicken auf **Join game** (UDP
 | Q (oder 1 und 2) | Waffe / Wurfmesser | Minigun / Raketen |
 | V | Perspektive wechseln | Cockpit |
 | E | einsteigen | aussteigen |
+| Strg | | bremsen |
+| Pfeil links/rechts | | drehen (geht auch mit der Maus) |
+| F3 | | Flugwerte anzeigen |
 | Esc | Pause und Einstellungen | Pause und Einstellungen |
 
 Lautstärke, Empfindlichkeit und die umgekehrte Maus stellst du unter **Settings** ein (Hauptmenü oder Esc).
+
+## Zielen im Hubschrauber
+
+Der Punkt in der Mitte zeigt, wohin du zielst. Der Ring zeigt, wohin die Waffe gerade wirklich zeigt, und zieht träge nach. Liegen beide übereinander, werden sie grün und der Schuss landet genau dort.
+
+## Fluggefühl ändern
+
+`scenes/helicopter.tscn` in Godot öffnen, links den Knoten **Flight** anklicken und rechts im Inspector die Werte ändern. Die Comic-Neigung steht im Knoten **Visual**, die Kamera im Knoten **Camera**.
+
 ## Ordner
 
 - `scripts`: der Code, `scenes`: die Szenen, `models`: die Figuren, `shaders`: der Comic-Look

@@ -105,6 +105,7 @@ func control(delta: float, camera: Camera3D, arm: SpringArm3D) -> void:
 		_cooldown = maxf(_cooldown, SPRINT_OUT_SECONDS)
 	if not _throw_sent and _throw_left <= THROW_SECONDS * (1.0 - THROW_RELEASE):
 		_throw_sent = true
+		player.ui.pulse_crosshair()
 		Sfx.play_at("throw", player.eye_position())
 		request_throw.rpc_id(1, Rules.aim_point(camera, arm, player))
 	if not Input.is_action_pressed("shoot") or _cooldown > 0.0:
@@ -122,6 +123,7 @@ func control(delta: float, camera: Camera3D, arm: SpringArm3D) -> void:
 		_cooldown = gun_data().gap
 		ammo -= 1
 		show_shot()
+		player.ui.pulse_crosshair()
 		request_shot.rpc_id(1, Rules.aim_point(camera, arm, player))
 		if ammo == 0:
 			start_reload()

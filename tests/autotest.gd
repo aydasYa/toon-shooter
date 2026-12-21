@@ -22,7 +22,7 @@ func _ready() -> void:
 			shots = arg.trim_prefix("--shots=")
 	Net.test_mode = true
 	AudioServer.set_bus_mute(0, true)   # Leise testen
-	Net.port = { "ground": 7801, "heli": 7802, "weapons": 7803, "human": 7804, "sniper": 7805 }[part]   # Eigene Ports, stoert kein echtes Spiel.
+	Net.port = { "ground": 7801, "heli": 7802, "weapons": 7803, "human": 7804, "sniper": 7805, "flight": 7806 }[part]   # Eigene Ports, stoert kein echtes Spiel.
 	Settings.mouse_sensitivity = 1.0
 	Settings.heli_sensitivity = 1.0
 	Net.player_name = role
@@ -203,11 +203,12 @@ func _free_firing_spot(heli: Helicopter, target: Player) -> Vector3:
 ## Merkt eine Maus-Drehung von 0.6 vor und misst, wie weit er nach 0.3 s ist.
 func _measure_turn(heli: Helicopter, sensitivity: float) -> float:
 	Settings.heli_sensitivity = sensitivity
-	heli._turn_left = 0.6
+	heli.rig.yaw = heli.rotation.y + 0.6
 	var before := heli.rotation.y
 	await wait(0.3)
 	var turned := absf(angle_difference(before, heli.rotation.y))
-	heli._turn_left = 0.0
+	heli.rig.yaw = heli.rotation.y
+	await wait(0.6)
 	return turned
 
 
@@ -243,16 +244,16 @@ func _client_heli() -> void:
 	me()._enter_or_exit()
 	check("entered helicopter", await wait_for(func() -> bool: return heli.pilot == id, 3.0))
 	hold("jump")
-	await wait(1.8)
+	await wait(2.6)
 	let_go("jump")
 	check("helicopter climbs", heli.position.y > 8.0)
 	var start := heli.position
 	hold("forward")
-	await wait(1.0)
+	await wait(1.6)
 	await photo("3_flying")
 	let_go("forward")
 	check("helicopter flies forward", start.distance_to(heli.position) > 8.0)
-	await wait(3.0)
+	await wait(5.0)
 	var hover := heli.position
 	await wait(0.7)
 	check("hovers when keys are released", hover.distance_to(heli.position) < 0.8)
@@ -274,10 +275,7 @@ func _client_heli() -> void:
 	var photographed := false
 	var end := Time.get_ticks_msec() + 8000
 	while Time.get_ticks_msec() < end and rules.stats[id].points == points:
-		var wanted := heli._camera.global_position.direction_to(target.global_position + Vector3.UP)
-		heli.rotation.y = atan2(-wanted.x, -wanted.z)
-		heli._pivot.rotation.x = asin(wanted.y)
-		await get_tree().physics_frame
+		await aim_heli(heli, target.global_position + Vector3.UP)
 		if not photographed and rules.stats[-3].hp < Classes.LIST[Classes.GUNNER].hp:
 			photographed = true
 			await photo("4_heli_gun")
@@ -312,9 +310,11 @@ func _client_heli() -> void:
 ## Dreht den Hubschrauber so, dass das Fadenkreuz auf dem Punkt liegt.
 func aim_heli(heli: Helicopter, point: Vector3) -> void:
 	for i in 3:
-		var wanted := heli._camera.global_position.direction_to(point)
+		var wanted := heli.rig.camera.global_position.direction_to(point)
 		heli.rotation.y = atan2(-wanted.x, -wanted.z)
-		heli._pivot.rotation.x = asin(wanted.y)
+		heli.flight.settle(heli.rotation.y, asin(wanted.y))
+		heli.rig.yaw = heli.rotation.y
+		heli.rig.pitch = heli.flight.gun_pitch
 		await get_tree().physics_frame
 
 
@@ -343,19 +343,19 @@ func _client_weapons() -> void:
 	await aim_heli(heli, Vector3(0, 2, -20))
 
 	# Cockpit
-	heli._cockpit_view = true
-	heli._apply_view()
+	heli.rig.set_inside(true)
+	heli.apply_view()
 	await aim_heli(heli, Vector3(0, 2, -20))
 	await wait(0.3)
-	check("cockpit visible, hull hidden", heli._cockpit.visible and not heli._body.visible)
+	check("cockpit visible, hull hidden", heli.cockpit.visible and not heli.visual.body.visible)
 	await photo("1_cockpit")
 	hold("aim")
 	await wait(0.6)
-	check("zoom narrows the view", heli._camera.fov < 32.0)
+	check("zoom narrows the view", heli.rig.camera.fov < 32.0)
 	await photo("2_zoom")
 	let_go("aim")
 	await wait(0.6)
-	check("zoom goes back", heli._camera.fov > 70.0)
+	check("zoom goes back", heli.rig.camera.fov > 70.0)
 
 	# Ueberhitzung: Dauerfeuer in die Luft
 	await aim_heli(heli, Vector3(0, 30, -60))
@@ -371,8 +371,8 @@ func _client_weapons() -> void:
 	check("gun cools down", await wait_for(func() -> bool: return not weapons.overheated, 5.0))
 
 	# Raketen, von aussen gesehen
-	heli._cockpit_view = false
-	heli._apply_view()
+	heli.rig.set_inside(false)
+	heli.apply_view()
 	var target := rules.get_player(-3)
 	heli.position = _free_firing_spot(heli, target)
 	heli.velocity = Vector3.ZERO
@@ -402,7 +402,7 @@ func _client_weapons() -> void:
 	me()._enter_or_exit()
 	check("left helicopter", await wait_for(func() -> bool: return heli.pilot == 0, 3.0))
 	await wait(0.3)
-	check("hull visible and panel gone", heli._body.visible and not ui._heli_panel.visible)
+	check("hull visible and panel gone", heli.visual.body.visible and not ui._heli_panel.visible)
 
 
 ## Alles rund um die Figur, ohne Client: Ausdauer, Nachladen, Messer, Flugkurve, Bilder.
@@ -465,6 +465,7 @@ func _host_human() -> void:
 	player.teleport(Vector3(0, 0.1, 40))
 	hold("shoot")
 	await wait(0.6)
+	check("crosshair ring pulses with shots", ui._crosshair._pulses.size() > 0)
 	check("figure raises the gun while shooting", player.figure._aim > 0.9)
 	await photo("4_shooting")
 	player._first_person = true
@@ -551,7 +552,7 @@ func _host_sniper() -> void:
 	player.rotation.y = 0.0
 	hold("aim")
 	await wait(0.6)
-	check("scope is visible while aiming", ui._scope.visible and not ui._crosshair.visible)
+	check("scope is visible while aiming", ui._scope.visible and not ui._crosshair.show_dot)
 	check("scope zooms in", player.camera.fov < 22.0)
 	await photo("1_scope")
 	hold("shoot")
@@ -615,3 +616,179 @@ func _photo_poses() -> void:
 	ui.show()
 	old.make_current()
 	stage.queue_free()
+
+
+## Rechnet nur die Flugphysik, ohne Spielwelt. Damit laesst sie sich exakt vergleichen.
+func _simulate(steps_per_second: int, seconds: float, input: Callable) -> Dictionary:
+	var flight := HeliFlight.new()
+	flight.engine_on = true
+	flight.rotor_power = 1.0
+	var delta := 1.0 / steps_per_second
+	var velocity := Vector3.ZERO
+	var pos := Vector3.ZERO
+	var yaw := 0.0
+	var top_yaw := 0.0
+	for i in int(seconds * steps_per_second):
+		input.call(flight, i * delta)
+		yaw = flight.next_yaw(delta, yaw)
+		top_yaw = maxf(top_yaw, yaw)
+		velocity = flight.next_velocity(delta, velocity, yaw, false)
+		pos += velocity * delta
+	var result := { "velocity": velocity, "position": pos, "yaw": yaw, "top_yaw": top_yaw, "tilt": flight.tilt }
+	flight.free()
+	return result
+
+
+## Flugphysik, Fadenkreuz und Hitmarker, ohne Client.
+func _host_flight() -> void:
+	# 1. Reine Rechnung
+	var ahead := func(flight: HeliFlight, _t: float) -> void: flight.stick = Vector2(0, -1)
+	var full := _simulate(60, 8.0, ahead)
+	print("[flight] top speed %.1f m/s, height change %.2f m" % [-full.velocity.z, full.position.y])
+	check("reaches top forward speed", absf(-full.velocity.z - 24.0) < 1.0)
+	check("keeps its height in fast flight", absf(full.position.y) < 0.3)
+	var mixed := func(flight: HeliFlight, t: float) -> void:
+		flight.stick = Vector2(1, -1).limit_length() if t < 1.5 else Vector2(-1, 0)
+		flight.lift_input = 1.0 if t < 1.0 else 0.0
+		flight.aim_yaw = 0.7 if t < 1.2 else -0.4
+	var at_30: Vector3 = _simulate(30, 3.0, mixed).position
+	var at_60: Vector3 = _simulate(60, 3.0, mixed).position
+	var at_144: Vector3 = _simulate(144, 3.0, mixed).position
+	print("[flight] same flight at 30/60/144 steps: ", at_30, at_60, at_144)
+	check("same flight at different frame rates", at_30.distance_to(at_144) < 1.5 and at_60.distance_to(at_144) < 0.7)
+	var turn := _simulate(60, 3.0, func(flight: HeliFlight, _t: float) -> void: flight.aim_yaw = 0.6)
+	print("[flight] turn to 0.6: ends at %.3f, highest %.3f" % [turn.yaw, turn.top_yaw])
+	check("turn settles with little overshoot", absf(turn.yaw - 0.6) < 0.01 and turn.top_yaw < 0.68)
+	var coast := func(flight: HeliFlight, t: float) -> void:
+		flight.stick = Vector2(0, -1) if t < 4.0 else Vector2.ZERO
+	var gliding: float = -_simulate(60, 5.0, coast).velocity.z
+	var stopped: float = -_simulate(60, 11.0, coast).velocity.z
+	var braking := func(flight: HeliFlight, t: float) -> void:
+		coast.call(flight, t)
+		flight.brake = t >= 4.0
+	var braked: float = -_simulate(60, 5.0, braking).velocity.z
+	print("[flight] 1 s after letting go %.1f m/s, with brake %.1f, after 7 s %.2f" % [gliding, braked, stopped])
+	check("keeps momentum, then slows down", gliding > 6.0 and absf(stopped) < 0.5)
+	check("brake is much stronger", braked < gliding * 0.5)
+
+	# 2. Im Spiel mit echten Tasten
+	main._on_host()
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	await wait(0.3)
+	var heli: Helicopter = main.get_node("World/Heli2")
+	me().teleport(heli.position + Vector3(3, 0.3, 0))
+	await wait(0.3)
+	me()._enter_or_exit()
+	await wait_for(func() -> bool: return heli.pilot == 1, 2.0)
+	hold("jump")
+	check("takes off", await wait_for(func() -> bool: return heli.position.y > 12.0, 5.0))
+	let_go("jump")
+	await wait(2.5)   # Nach dem Steigen kurz auslaufen lassen.
+	var low := INF
+	var high := -INF
+	for i in 60:
+		await get_tree().physics_frame
+		low = minf(low, heli.position.y)
+		high = maxf(high, heli.position.y)
+	print("[flight] hover moves %.3f m" % (high - low))
+	check("hovers calmly", high - low < 0.05)
+
+	# Fadenkreuz: Maus reisst zur Seite, der Ring kommt nach.
+	Settings.heli_sensitivity = 1.0
+	heli.rig.turn(0.5)
+	heli.rig.pitch = -0.35
+	await wait(0.12)
+	check("ring lags behind the dot", ui._crosshair.ring_offset.length() > 60.0 and not ui._crosshair.locked)
+	await photo("1_ring_lags")
+	check("ring reaches the dot", await wait_for(func() -> bool: return ui._crosshair.locked, 3.0))
+	await wait(0.8)
+	check("ring stays on the dot", ui._crosshair.locked)
+	await photo("2_ring_locked")
+	# Kommt die Kugel wirklich dort an, wo der Ring liegt?
+	var wanted := heli.gun_target()
+	var landed := [Vector3.INF]
+	rules.launch("minigun", 1, heli.muzzle_position(), Vector3.UP)   # Waermt nur das Nachladen der Klassen vor.
+	hold("shoot")
+	await wait(0.05)
+	let_go("shoot")
+	for node in main.get_node("World").get_children():
+		if node is Projectile and node.velocity.normalized().y < 0.5:
+			var real: Callable = node.on_hit
+			node.on_hit = func(projectile: Projectile, hit: Dictionary) -> void:
+				landed[0] = hit.position
+				real.call(projectile, hit)
+	await wait(1.0)
+	print("[flight] shot lands %.2f m from the ring" % wanted.distance_to(landed[0]))
+	check("shot lands inside the ring", wanted.distance_to(landed[0]) < 0.6)
+
+	# Vorwaerts, Richtungswechsel, Bremsen
+	heli.position = Vector3(0, 14, 60)
+	heli.velocity = Vector3.ZERO
+	await aim_heli(heli, Vector3(0, 6, -60))
+	ui._debug_on = true
+	var jump := 0.0
+	var last := heli.velocity
+	hold("forward")
+	for i in 90:
+		await get_tree().physics_frame
+		jump = maxf(jump, last.distance_to(heli.velocity))
+		last = heli.velocity
+	await photo("3_forward")
+	check("nose goes down when flying forward", heli.visual.rotation.x < -0.3)
+	let_go("forward")
+	hold("left")
+	for i in 50:
+		await get_tree().physics_frame
+		jump = maxf(jump, last.distance_to(heli.velocity))
+		last = heli.velocity
+	await photo("4_bank_left")
+	check("banks to the left", heli.visual.rotation.z > 0.3)
+	let_go("left")
+	hold("right")
+	for i in 40:
+		await get_tree().physics_frame
+		jump = maxf(jump, last.distance_to(heli.velocity))
+		last = heli.velocity
+	let_go("right")
+	print("[flight] biggest change in one step %.2f m/s" % jump)
+	check("no sudden jumps in speed", jump < 0.8)
+	hold("back")
+	await wait(0.9)
+	let_go("back")
+	hold("brake")
+	await wait(1.6)
+	let_go("brake")
+	print("[flight] speed after braking %.2f" % heli.velocity.length())
+	check("brake stops it", heli.velocity.length() < 1.0)
+
+	# Landen
+	heli.position = Vector3(0, 7, 40)
+	heli.velocity = Vector3.ZERO
+	hold("down")
+	check("lands", await wait_for(func() -> bool: return heli.is_on_floor(), 4.0))
+	check("small bounce", heli.velocity.y > 0.5 and heli.velocity.y < 3.5)
+	await wait(0.1)
+	await photo("5_landing")
+	await wait(1.2)
+	check("rests on the ground and is intact", heli.position.y < 0.3 and heli.intact)
+	let_go("down")
+
+	# Aufprall mit vollem Tempo gegen einen Turm
+	heli.position = Vector3(40, 8, -25)
+	heli.velocity = Vector3(0, 0, -22)
+	hold("forward")
+	check("hard collision destroys it", await wait_for(func() -> bool: return not heli.intact, 3.0))
+	let_go("forward")
+	ui._debug_on = false
+	await wait_for(func() -> bool: return me().alive, 5.0)
+
+	# Hitmarker
+	ui._show_hit(false)
+	await wait(0.05)
+	await photo("6_hitmarker")
+	await wait(0.4)
+	me().ui.pulse_crosshair()
+	ui._show_hit(true)
+	await wait(0.08)
+	await photo("7_hitmarker_out")
+	check("back on foot with the dot", not ui._crosshair.heli_mode and ui._crosshair.show_dot)

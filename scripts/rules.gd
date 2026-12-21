@@ -6,7 +6,7 @@ extends Node
 
 signal stats_changed
 signal eliminated(winner: String, loser: String)
-signal hit_confirmed
+signal hit_confirmed(out: bool)   # out = das Ziel ist eliminiert
 
 const HEAD_HEIGHT := 1.45
 const HEAD_FACTOR := 2
@@ -91,13 +91,17 @@ func _smaller_team() -> int:
 
 ## Welcher Punkt der Welt liegt genau unter dem Fadenkreuz?
 static func aim_point(camera: Camera3D, arm: SpringArm3D, own_body: CollisionObject3D) -> Vector3:
-	var direction := -camera.global_basis.z
-	# Erst neben dem eigenen Koerper anfangen, sonst trifft man Dinge im Ruecken.
-	var from := camera.global_position + direction * arm.get_hit_length()
+	return aim_along(camera.global_position, -camera.global_basis.z, arm.get_hit_length(), own_body)
+
+
+## Was trifft ein Strahl von "origin" in diese Richtung? "skip" Meter am Anfang zaehlen nicht,
+## sonst traefe man Dinge im Ruecken des eigenen Koerpers.
+static func aim_along(origin: Vector3, direction: Vector3, skip: float, own_body: CollisionObject3D) -> Vector3:
+	var from := origin + direction * skip
 	var to := from + direction * SHOT_RANGE
 	var query := PhysicsRayQueryParameters3D.create(from, to)
 	query.exclude = [own_body.get_rid()]
-	var hit := camera.get_world_3d().direct_space_state.intersect_ray(query)
+	var hit := own_body.get_world_3d().direct_space_state.intersect_ray(query)
 	return hit.position if hit else to
 
 
@@ -172,7 +176,7 @@ func _same_team(a: int, b: int) -> bool:
 func _damage_player(victim_id: int, damage: int, shooter_id: int) -> void:
 	if not stats.has(victim_id) or stats[victim_id].hp <= 0 or _same_team(victim_id, shooter_id):
 		return   # Mitspieler kann man nicht treffen.
-	_confirm_hit_to(shooter_id)
+	_confirm_hit_to(shooter_id, damage >= stats[victim_id].hp)
 	if damage >= stats[victim_id].hp:
 		eliminate(victim_id, shooter_id)
 	else:
@@ -181,15 +185,15 @@ func _damage_player(victim_id: int, damage: int, shooter_id: int) -> void:
 
 
 ## Der Schuetze koennte das Spiel verlassen haben, waehrend die Kugel noch flog.
-func _confirm_hit_to(id: int) -> void:
+func _confirm_hit_to(id: int, out: bool) -> void:
 	if stats.has(id):
-		_confirm_hit.rpc_id(id)
+		_confirm_hit.rpc_id(id, out)
 
 
 func _hit_heli(heli: Helicopter, damage: int, shooter_id: int) -> void:
 	if not heli.intact or (heli.pilot != 0 and _same_team(heli.pilot, shooter_id)):
 		return
-	_confirm_hit_to(shooter_id)
+	_confirm_hit_to(shooter_id, damage >= heli.hp)
 	heli.take_damage(damage, shooter_id)
 
 
@@ -278,8 +282,8 @@ func _move_player(id: int, pos: Vector3) -> void:
 
 
 @rpc("authority", "call_local", "reliable")
-func _confirm_hit() -> void:
-	hit_confirmed.emit()
+func _confirm_hit(out: bool) -> void:
+	hit_confirmed.emit(out)
 
 
 @rpc("authority", "call_local", "reliable")

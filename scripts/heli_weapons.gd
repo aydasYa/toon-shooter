@@ -58,7 +58,7 @@ func select_rockets(value: bool) -> void:
 
 
 ## Wird vom Hubschrauber aufgerufen, solange der eigene Spieler ihn fliegt.
-func control(delta: float, camera: Camera3D, arm: SpringArm3D) -> void:
+func control(delta: float, camera: Camera3D) -> void:
 	var fov := ZOOM_FOV if Input.is_action_pressed("aim") else NORMAL_FOV
 	camera.fov = lerpf(camera.fov, fov, 1.0 - exp(-12.0 * delta))
 
@@ -68,7 +68,7 @@ func control(delta: float, camera: Camera3D, arm: SpringArm3D) -> void:
 	if rockets_selected:
 		if rockets > 0:
 			_cooldown = Weapons.DATA["rocket"].gap
-			request_rocket.rpc_id(1, Rules.aim_point(camera, arm, heli))
+			request_rocket.rpc_id(1, heli.gun_target())
 	elif not overheated:
 		_cooldown = Weapons.DATA["minigun"].gap
 		heat += HEAT_PER_SHOT
@@ -76,7 +76,7 @@ func control(delta: float, camera: Camera3D, arm: SpringArm3D) -> void:
 			heat = 1.0
 			overheated = true
 		Sfx.play_at("minigun", heli.muzzle_position())
-		request_gun.rpc_id(1, Rules.aim_point(camera, arm, heli))
+		request_gun.rpc_id(1, heli.gun_target())
 
 
 # --- Nur Server ---
@@ -118,6 +118,9 @@ func request_gun(target: Vector3) -> void:
 	_server_last_gun = Time.get_ticks_msec()
 	_server_heat += HEAT_PER_SHOT
 	var from := heli.muzzle_position()
+	# Kugeln fallen unterwegs. Darum ein wenig hoeher zielen, damit sie genau im Ring ankommen.
+	var seconds: float = from.distance_to(target) / Weapons.DATA["minigun"].speed
+	target.y += 0.5 * Weapons.DATA["minigun"].gravity * seconds * seconds
 	heli.rules.launch("minigun", heli.pilot, from, from.direction_to(target))
 
 

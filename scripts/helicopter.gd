@@ -1,22 +1,17 @@
 class_name Helicopter
 extends CharacterBody3D
-## Einfach zu fliegender Hubschrauber. Ohne Tastendruck schwebt er von selbst.
-## Der Pilot berechnet den Flug und schickt ihn an alle anderen.
-## Einsteigen, Schaden und Explosion entscheidet nur der Server.
+## Hubschrauber: Einsteigen, Netzwerk, Schaden. Der Pilot berechnet den Flug und
+## schickt ihn an alle anderen. Schaden und Explosion entscheidet nur der Server.
+##
+## Die Teile (scenes/helicopter.tscn):
+##   Flight  = Flugphysik (heli_flight.gd), Werte im Inspector aenderbar
+##   Visual  = Modell und Comic-Bewegungen (heli_visual.gd)
+##   Camera  = Kamera (heli_camera.gd)
+##   Cockpit = Innenansicht, Weapons = Minigun und Raketen
 
-# Diese Werte darfst du gefahrlos aendern und ausprobieren:
-const FLY_SPEED := 22.0
-const LIFT_SPEED := 9.0
-# Traegheit: niedriger = schwerer und traeger. Die Empfindlichkeit aus dem
-# Pause-Menue wird mit diesen drei Werten malgenommen.
-const RESPONSE := 1.3          # Beschleunigen und Bremsen
-const TURN_RESPONSE := 2.5     # Wie schnell er der Maus folgt
-const MAX_TURN_SPEED := 1.3    # Drehtempo in Radiant pro Sekunde (1.3 = etwa 75 Grad)
-const MAX_TILT := 0.4
 const MAX_HEIGHT := 55.0
-const MOUSE_SPEED := 0.0022
 const CRASH_SPEED := 13.0      # Ab diesem Tempo zerstoert ihn ein Aufprall.
-
+const SOFT_LANDING := 1.5      # Schneller als das? Dann federt er einmal nach.
 const MAX_HP := 200
 const ENTER_DISTANCE := 5.0
 const REBUILD_SECONDS := 10.0
@@ -29,21 +24,16 @@ var _home := Vector3.ZERO
 var _net_position := Vector3.ZERO
 var _net_yaw := 0.0
 var _net_velocity := Vector3.ZERO
-var _rotor_speed := 0.0
-var _cockpit_view := false
-var _turn_left := 0.0          # Drehung, die er der Maus noch "schuldet".
-var weapons: HeliWeapons
-var _cockpit: HeliCockpit
-var _model: Node3D
-var _body: Node3D              # Aussenhuelle, in der Cockpit-Ansicht unsichtbar.
-var _rotor: Node3D
-var _tail_rotor: Node3D
-var _shape: CollisionShape3D
-var _pivot: Node3D
-var _arm: SpringArm3D
-var _camera: Camera3D
+var _net_tilt := Vector2.ZERO
+var _was_on_floor := true
 
+@onready var flight: HeliFlight = $Flight
+@onready var visual: HeliVisual = $Visual
+@onready var rig: HeliCamera = $Camera
+@onready var cockpit: HeliCockpit = $Cockpit
+@onready var weapons: HeliWeapons = $Weapons
 @onready var rules: Rules = $"../../Rules"
+@onready var _shape: CollisionShape3D = $Shape
 
 
 ## Welchen Hubschrauber fliegt dieser Spieler gerade? (null = keinen)
@@ -58,15 +48,13 @@ func _ready() -> void:
 	add_to_group("helicopters")
 	_home = position
 	_net_position = position
-	_build()
+	apply_view()
 
 
 func use_camera() -> void:
-	_pivot.rotation.x = -0.15
-	_turn_left = 0.0
-	_camera.fov = HeliWeapons.NORMAL_FOV
-	_apply_view()
-	_camera.make_current()
+	flight.settle(rotation.y, -0.15)
+	apply_view()
+	rig.start()
 
 
 func can_enter(player: Player) -> bool:
@@ -87,6 +75,16 @@ func exit_position() -> Vector3:
 	return global_position + global_basis.x * 3.0 + Vector3.UP * 0.3
 
 
+## In diese Richtung zeigt die Waffe WIRKLICH. Sie zieht der Maus traege nach.
+func gun_direction() -> Vector3:
+	return Basis.from_euler(Vector3(flight.gun_pitch, rotation.y, 0.0)) * Vector3.FORWARD
+
+
+## Der Punkt in der Welt, auf dem der Ring des Fadenkreuzes liegt. Genau dorthin fliegt der Schuss.
+func gun_target() -> Vector3:
+	return Rules.aim_along(rig.camera.global_position, gun_direction(), rig.arm.get_hit_length(), self)
+
+
 # --- Fliegen ---
 
 ## Der Pilot steuert. Ist niemand drin, kuemmert sich der Server um das Absinken.
@@ -94,23 +92,18 @@ func _is_controller() -> bool:
 	return multiplayer.get_unique_id() == (pilot if pilot != 0 else 1)
 
 
-func _is_own_flight() -> bool:
+func is_own_flight() -> bool:
 	return pilot != 0 and pilot == multiplayer.get_unique_id()
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not _is_own_flight() or Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+	if not is_own_flight() or Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		return
 	if event is InputEventMouseMotion:
-		# Beim Zoomen langsamer, sonst waere das Zielen zu zappelig.
-		var speed := MOUSE_SPEED * Settings.heli_sensitivity * _camera.fov / HeliWeapons.NORMAL_FOV
-		# Nicht sofort drehen, sondern vormerken. _steer() holt es traege nach.
-		_turn_left = clampf(_turn_left - event.relative.x * speed, -1.0, 1.0)
-		var up_down: float = event.relative.y * speed * (1.0 if Settings.invert_heli else -1.0)
-		_pivot.rotation.x = clampf(_pivot.rotation.x + up_down, -1.2, 0.6)
+		rig.look(event.relative)
 	elif event.is_action_pressed("camera"):
-		_cockpit_view = not _cockpit_view
-		_apply_view()
+		rig.set_inside(not rig.inside)
+		apply_view()
 	else:
 		weapons.handle_event(event)
 
@@ -121,72 +114,98 @@ func _physics_process(delta: float) -> void:
 			_fly(delta)
 		else:
 			_follow_network(delta)
-	_animate(delta)
+	var tilt := flight.tilt if _is_controller() else _net_tilt
+	visual.animate(delta, velocity, rotation.y, tilt, flight.rotor_power, _was_on_floor)
 
 
 func _fly(delta: float) -> void:
-	var wish := Vector3(0.0, -6.0, 0.0)   # Leer: langsam zu Boden sinken.
-	if pilot != 0:
-		wish = Vector3.ZERO
-		_steer(delta)
-		if Net.test_mode or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-			weapons.control(delta, _camera, _arm)
-			var stick := Input.get_vector("left", "right", "forward", "back")
-			wish = basis * Vector3(stick.x, 0.0, stick.y) * FLY_SPEED
-			wish.y = Input.get_axis("down", "jump") * LIFT_SPEED
-	var response := RESPONSE * (Settings.heli_sensitivity if pilot != 0 else 1.0)
-	velocity = velocity.lerp(wish, 1.0 - exp(-response * delta))
+	_read_input(delta)
+	rotation.y = flight.next_yaw(delta, rotation.y)
+	velocity = flight.next_velocity(delta, velocity, rotation.y, is_on_floor())
 
 	var before := velocity
 	move_and_slide()
-	# Wie viel Tempo hat der Aufprall geschluckt?
-	if pilot != 0 and get_slide_collision_count() > 0 \
-			and before.distance_to(velocity) > CRASH_SPEED:
-		report_crash.rpc_id(1)
+	_check_impact(before)
 
 	# Nicht aus der Karte fliegen.
 	var limit := World.SIZE / 2.0 - 4.0
 	position.x = clampf(position.x, -limit, limit)
 	position.z = clampf(position.z, -limit, limit)
-	position.y = minf(position.y, MAX_HEIGHT)
+	if position.y > MAX_HEIGHT:
+		position.y = MAX_HEIGHT
+		velocity.y = minf(velocity.y, 0.0)
+
+	if is_own_flight():
+		rig.update(delta)
+		if _has_control():
+			weapons.control(delta, rig.camera)
 
 	_net_position = position
 	_net_yaw = rotation.y
 	_net_velocity = velocity
+	_net_tilt = flight.tilt
 	if Engine.get_physics_frames() % 2 == 0:
-		_receive_flight.rpc(position, rotation.y, velocity)
+		_receive_flight.rpc(position, rotation.y, velocity, flight.tilt)
 
 
-## Dreht den Hubschrauber traege in die Richtung, die die Maus vorgibt.
-func _steer(delta: float) -> void:
-	var sensitivity := Settings.heli_sensitivity
-	var turn := _turn_left * (1.0 - exp(-TURN_RESPONSE * sensitivity * delta))
-	var limit := MAX_TURN_SPEED * sensitivity * delta
-	turn = clampf(turn, -limit, limit)
-	_turn_left -= turn
-	rotation.y += turn
+func _has_control() -> bool:
+	return Net.test_mode or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+
+
+## Uebersetzt Tasten und Maus in Eingaben fuer die Flugphysik.
+func _read_input(delta: float) -> void:
+	flight.engine_on = pilot != 0
+	flight.stick = Vector2.ZERO
+	flight.lift_input = 0.0
+	flight.brake = false
+	flight.sensitivity = Settings.heli_sensitivity if pilot != 0 else 1.0
+	if pilot == 0:
+		flight.aim_yaw = rotation.y
+		return
+	if _has_control():
+		flight.stick = Input.get_vector("left", "right", "forward", "back")
+		flight.lift_input = Input.get_axis("down", "jump")
+		flight.brake = Input.is_action_pressed("brake")
+		rig.turn(Input.get_axis("yaw_right", "yaw_left") * 1.6 * delta)
+	flight.aim_yaw = rig.yaw
+	flight.aim_pitch = rig.pitch
+
+
+## Aufprall: zu schnell = Absturz, sonst eine kleine Federung beim Landen.
+func _check_impact(before: Vector3) -> void:
+	if pilot != 0 and get_slide_collision_count() > 0 \
+			and before.distance_to(velocity) > CRASH_SPEED:
+		report_crash.rpc_id(1)
+	if is_on_floor() and before.y < -SOFT_LANDING:
+		velocity.y = -before.y * flight.landing_bounce_strength
+		visual.land(-before.y)
+	_was_on_floor = is_on_floor()
 
 
 func _follow_network(delta: float) -> void:
+	flight.rotor_power = move_toward(flight.rotor_power, 1.0 if pilot != 0 else 0.0,
+			delta / flight.rotor_spool_seconds)
 	var weight := 1.0 - exp(-15.0 * delta)
 	# Zwischen zwei Nachrichten schaetzen wir, wo er weiterfliegt.
 	_net_position += _net_velocity * delta
 	position = position.lerp(_net_position, weight)
 	rotation.y = lerp_angle(rotation.y, _net_yaw, weight)
 	velocity = _net_velocity
+	_was_on_floor = velocity.length() < 0.1 and pilot == 0
 
 
 @rpc("any_peer", "unreliable_ordered")
-func _receive_flight(pos: Vector3, yaw: float, speed: Vector3) -> void:
+func _receive_flight(pos: Vector3, yaw: float, speed: Vector3, tilt: Vector2) -> void:
 	# Nur Daten vom echten Piloten (oder vom Server, wenn leer) annehmen.
 	var sender := multiplayer.get_remote_sender_id()
 	if sender != (pilot if pilot != 0 else 1):
 		return
-	if not (pos.is_finite() and is_finite(yaw) and speed.is_finite()):
+	if not (pos.is_finite() and is_finite(yaw) and speed.is_finite() and tilt.is_finite()):
 		return
 	_net_position = pos
 	_net_yaw = yaw
 	_net_velocity = speed
+	_net_tilt = tilt.limit_length(1.0)
 
 
 # --- Bitten der Clients, der Server prueft sie ---
@@ -255,97 +274,21 @@ func _set_state(new_pilot: int, new_hp: int, new_intact: bool) -> void:
 		position = _home
 		rotation = Vector3.ZERO
 		velocity = Vector3.ZERO
+		flight.reset()
 		_net_position = _home
 		_net_yaw = 0.0
 		_net_velocity = Vector3.ZERO
+		_net_tilt = Vector2.ZERO
 	pilot = new_pilot
 	hp = new_hp
 	intact = new_intact
 	visible = intact
 	_shape.set_deferred("disabled", not intact)
-	_apply_view()
+	apply_view()
 
 
-# --- Aussehen ---
-
-func _animate(delta: float) -> void:
-	_rotor_speed = move_toward(_rotor_speed, 28.0 if pilot != 0 else 0.0, 14.0 * delta)
-	_rotor.rotate_y(_rotor_speed * delta)
-	_tail_rotor.rotate_x(_rotor_speed * delta)
-	# Die Neigung ist nur Optik: Er lehnt sich in die Flugrichtung.
-	var local := velocity * basis
-	var weight := 1.0 - exp(-6.0 * delta)
-	_model.rotation.x = lerpf(_model.rotation.x, local.z / FLY_SPEED * MAX_TILT, weight)
-	_model.rotation.z = lerpf(_model.rotation.z, -local.x / FLY_SPEED * MAX_TILT, weight)
-
-
-func _apply_view() -> void:
-	var inside := _cockpit_view and _is_own_flight()
-	_cockpit.visible = inside
-	_body.visible = not inside
-	# Von aussen sitzt der Drehpunkt ueber den Rotoren, damit sie das Fadenkreuz nicht verdecken.
-	_arm.spring_length = 0.0 if inside else 12.0
-	_pivot.position = HeliCockpit.EYE if inside else Vector3(0.0, 5.5, 0.0)
-
-func _build() -> void:
-	_shape = CollisionShape3D.new()
-	var box := BoxShape3D.new()
-	box.size = Vector3(2.0, 2.2, 5.0)
-	_shape.shape = box
-	_shape.position.y = 1.1
-	add_child(_shape)
-
-	_model = Node3D.new()
-	add_child(_model)
-	_body = Node3D.new()
-	_model.add_child(_body)
-	var paint := Color("6f8a4b")
-	var dark := Color("2d3138")
-	Toon.box(_body, Vector3(1.8, 1.5, 3.0), Vector3(0, 1.25, 0), paint)
-	Toon.box(_body, Vector3(1.6, 1.0, 1.0), Vector3(0, 1.1, -1.9), Color("8fd3ec"))
-	Toon.box(_body, Vector3(0.45, 0.45, 3.4), Vector3(0, 1.5, 3.1), paint)
-	Toon.box(_body, Vector3(0.15, 1.3, 0.7), Vector3(0, 2.1, 4.6), Color("e8b52e"))
-	Toon.box(_body, Vector3(0.25, 0.4, 0.25), Vector3(0, 2.2, 0), dark)
-	for side: float in [-1.0, 1.0]:
-		Toon.box(_body, Vector3(0.14, 0.14, 3.4), Vector3(0.9 * side, 0.08, -0.2), dark)
-		Toon.box(_body, Vector3(0.1, 0.5, 0.1), Vector3(0.8 * side, 0.33, 0.7), dark)
-		Toon.box(_body, Vector3(0.1, 0.5, 0.1), Vector3(0.8 * side, 0.33, -0.9), dark)
-
-	# Minigun unter der Nase: sechs Laeufe im Kreis
-	Toon.sphere(_body, 0.25, Vector3(0, 0.5, -1.9), dark, 0.02)
-	for i in 6:
-		var around := Vector3(0.07, 0, 0).rotated(Vector3.BACK, TAU * i / 6.0)
-		Toon.tube(_body, 0.03, 0.9, Vector3(0, 0.45, -2.4) + around, Color("4b525b"), 0.012)
-	Toon.tube(_body, 0.12, 0.08, Vector3(0, 0.45, -2.6), dark, 0.012)
-
-	# Raketenwerfer links und rechts
-	for side: float in [-1.0, 1.0]:
-		Toon.box(_body, Vector3(0.5, 0.1, 0.5), Vector3(1.05 * side, 1.0, -0.4), dark)
-		Toon.box(_body, Vector3(0.45, 0.45, 1.3), Vector3(1.25 * side, 0.8, -0.5), Color("55652f"))
-		for hole: float in [-0.1, 0.1]:
-			Toon.sphere(_body, 0.09, Vector3(1.25 * side + hole, 0.8, -1.15), Color("d9472f"), 0.0)
-
-	_rotor = Node3D.new()
-	_rotor.position = Vector3(0, 2.45, 0)
-	_model.add_child(_rotor)
-	Toon.box(_rotor, Vector3(7.0, 0.06, 0.3), Vector3.ZERO, dark, 0.0)
-	Toon.box(_rotor, Vector3(0.3, 0.06, 7.0), Vector3.ZERO, dark, 0.0)
-	_tail_rotor = Node3D.new()
-	_tail_rotor.position = Vector3(0.2, 2.2, 4.7)
-	_model.add_child(_tail_rotor)
-	Toon.box(_tail_rotor, Vector3(0.05, 1.5, 0.14), Vector3.ZERO, dark, 0.0)
-
-	_pivot = Node3D.new()
-	add_child(_pivot)
-	_arm = SpringArm3D.new()
-	_arm.add_excluded_object(get_rid())
-	_pivot.add_child(_arm)
-	_camera = Camera3D.new()
-	_arm.add_child(_camera)
-
-	_cockpit = HeliCockpit.new()
-	add_child(_cockpit)
-	weapons = HeliWeapons.new()
-	weapons.name = "Weapons"   # Fester Name, damit das Netzwerk ihn findet.
-	add_child(weapons)
-	_apply_view()
+## Cockpit oder Aussenhuelle zeigen. Das Cockpit sieht nur der eigene Pilot.
+func apply_view() -> void:
+	var inside := rig.inside and is_own_flight()
+	cockpit.visible = inside
+	visual.body.visible = not inside

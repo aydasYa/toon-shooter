@@ -81,6 +81,7 @@ func _setup_keys() -> void:
 		"forward": KEY_W, "back": KEY_S, "left": KEY_A, "right": KEY_D,
 		"jump": KEY_SPACE, "sprint": KEY_SHIFT, "camera": KEY_V, "pause": KEY_ESCAPE,
 		"use": KEY_E, "down": KEY_SHIFT, "reload": KEY_R,
+		"brake": KEY_CTRL, "yaw_left": KEY_LEFT, "yaw_right": KEY_RIGHT, "debug": KEY_F3,
 		"switch": KEY_Q, "weapon_1": KEY_1, "weapon_2": KEY_2,
 	}
 	for action: String in keys:

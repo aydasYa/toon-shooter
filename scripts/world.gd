@@ -2,6 +2,7 @@ class_name World
 extends Node3D
 ## Die kleine Test-Karte: Boden, Mauern, Haeuser, Kisten, Baeume, Licht.
 
+const HELICOPTER := preload("res://scenes/helicopter.tscn")
 const SIZE := 160.0   # Gross genug zum Fliegen.
 # Blau startet links oben, Rot rechts unten, Uebungsgegner in den anderen Ecken.
 const BLUE_SPAWNS: Array[Vector3] = [Vector3(-20, 0.2, -20), Vector3(-24, 0.2, -14)]
@@ -96,7 +97,7 @@ func _build_helicopters() -> void:
 	for side: float in [-1.0, 1.0]:
 		var pos := Vector3(28 * side, 0.1, 28 * side)
 		Toon.solid_box(self, Vector3(9, 0.1, 9), pos - Vector3(0, 0.05, 0), Color("6b7078"), 0.0)
-		var heli := Helicopter.new()
+		var heli := HELICOPTER.instantiate() as Helicopter
 		# Gleicher Name auf jedem PC, sonst findet das Netzwerk ihn nicht.
 		heli.name = "Heli1" if side < 0.0 else "Heli2"
 		heli.position = pos + Vector3(0, 0.1, 0)

@@ -14,7 +14,9 @@ var _status: Label
 var _name_field: LineEdit
 var _address_field: LineEdit
 var _class_choice: OptionButton
-var _crosshair: Label
+var _crosshair: Crosshair
+var _debug: Label
+var _debug_on := false
 var _health: ProgressBar
 var _scores: Label
 var _news: Label
@@ -41,7 +43,7 @@ func _ready() -> void:
 	_pause.hide()
 	_settings.hide()
 	rules.stats_changed.connect(_update_stats)
-	rules.hit_confirmed.connect(_flash_crosshair)
+	rules.hit_confirmed.connect(_show_hit)
 	rules.eliminated.connect(_show_elimination)
 
 
@@ -58,8 +60,17 @@ func show_hint(text: String) -> void:
 ## Anzeige unten rechts: Zustand, Raketen und Hitze. null = kein Hubschrauber.
 func show_heli(heli: Helicopter) -> void:
 	_heli_panel.visible = heli != null
+	_crosshair.heli_mode = heli != null
+	_debug.visible = _debug_on and heli != null
 	if heli == null:
 		return
+	# Der Ring liegt dort im Bild, wohin die Waffe gerade wirklich zeigt.
+	var camera := heli.rig.camera
+	var far := camera.global_position + heli.gun_direction() * 100.0
+	if not camera.is_position_behind(far):
+		_crosshair.ring_offset = camera.unproject_position(far) - _crosshair.size / 2.0
+	if _debug.visible:
+		_debug.text = heli.flight.debug_text(heli.velocity, heli.rotation.y)
 	var weapons := heli.weapons
 	var gun := "OVERHEATED!" if weapons.overheated else "MINIGUN"
 	var rockets := "ROCKETS %d / %d" % [weapons.rockets, HeliWeapons.MAX_ROCKETS]
@@ -96,7 +107,11 @@ func show_stamina(amount: float, exhausted: bool) -> void:
 
 func show_aim(scope: bool, crosshair: bool) -> void:
 	_scope.visible = scope
-	_crosshair.visible = crosshair
+	_crosshair.show_dot = crosshair
+
+
+func pulse_crosshair() -> void:
+	_crosshair.pulse()
 
 
 func show_status(text: String) -> void:
@@ -104,6 +119,8 @@ func show_status(text: String) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("debug"):
+		_debug_on = not _debug_on
 	if not event.is_action_pressed("pause"):
 		return
 	if _settings.visible:
@@ -161,11 +178,9 @@ func _show_elimination(winner: String, loser: String) -> void:
 		_news.text = ""
 
 
-func _flash_crosshair() -> void:
-	Sfx.play("hit", -6.0)
-	_crosshair.modulate = Color.RED
-	await get_tree().create_timer(0.12).timeout
-	_crosshair.modulate = Color.WHITE
+func _show_hit(out: bool) -> void:
+	Sfx.play("hit", -2.0 if out else -6.0)
+	_crosshair.hit(out)
 
 
 # --- Aufbau ---
@@ -199,8 +214,15 @@ func _build_hud() -> void:
 	_scope.material.shader = load("res://shaders/scope.gdshader")
 	_scope.hide()
 	_hud.add_child(_scope)
-	_crosshair = _label("+", 34)
-	_place(_crosshair, Control.PRESET_CENTER)
+	_crosshair = Crosshair.new()
+	_crosshair.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud.add_child(_crosshair)
+	_debug = _label("", 16)
+	_debug.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_place(_debug, Control.PRESET_TOP_LEFT)
+	_debug.grow_horizontal = Control.GROW_DIRECTION_END
+	_debug.hide()
 	_health = ProgressBar.new()
 	_health.custom_minimum_size = Vector2(280, 30)
 	_health.add_theme_stylebox_override("background", _bar_style(Color("15151ccc")))

@@ -194,12 +194,12 @@ func _update_ui() -> void:
 		_scoped = scoped
 		_apply_camera_mode()
 	var through_sight := arms.visible and not weapons.knife_out and _aim_blend > 0.8
-	ui.show_aim(_scoped, not _scoped and not through_sight)
+	ui.show_aim(_scoped, alive and not _scoped and not through_sight)
 	ui.show_heli(vehicle)
 	ui.show_weapon(null if vehicle or not alive else weapons)
 	ui.show_stamina(stamina / MAX_STAMINA, _exhausted)
 	if vehicle:
-		ui.show_hint("Space: up   Shift: down   Left mouse: fire   Q: minigun / rockets   Right mouse: zoom   V: cockpit   E: exit")
+		ui.show_hint("Space: up   Shift: down   Ctrl: brake   Left mouse: fire   Q: minigun / rockets   Right mouse: zoom   V: cockpit   E: exit")
 	elif not alive:
 		ui.show_hint("You are out! Back in a moment ...")
 	elif _heli_nearby():
